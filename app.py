@@ -873,6 +873,17 @@ Abverkauf angedient wirst. Ist die Anpassung aktiv, wird sie dir oberhalb des
 Scanners eingeblendet.
 """
 
+H_CARDS = """
+Wie viele Ergebnis-Karten unter dem Scanner gezeichnet werden. **Kein Filter** –
+die Trefferzahl in der Überschrift und der CSV-Export bleiben immer vollständig.
+
+**Empfehlung:** 24 zum Durchsehen, höher wenn du die ganze Breite sehen willst.
+
+**Warum:** Jede Karte ist ein HTML-Block. Ab etwa 60 Karten wird das Nachladen
+im Browser spürbar träge, besonders auf dem Handy. Die Sortierung ist nach
+Qualität absteigend – die interessanten Setups stehen also ohnehin oben.
+"""
+
 
 # =====================================================================
 # --- SIDEBAR ---------------------------------------------------------
@@ -924,6 +935,9 @@ with st.sidebar:
                                        key="earn_sid", help=H_EARN)
         regime_auto = st.checkbox("Markt-Regime automatisch einrechnen", value=True,
                                   key="regime_sid", help=H_REGIME)
+
+    max_cards = st.slider("🖥️ Max. Karten anzeigen", 4, 100, 24, 4,
+                          key="cards_sid", help=H_CARDS)
 
     if DEMO:
         st.caption("🧪 Demo aktiv: alle Kurse, Chains & News sind synthetisch.")
@@ -1058,6 +1072,46 @@ if "scan_errors" not in st.session_state:
     st.session_state.scan_errors = []
 
 
+# Filterkette in Durchlauf-Reihenfolge. Je Ticker wird der *späteste*
+# erreichte Gate gemeldet - das ist der Regler, der den Treffer zuletzt
+# gekostet hat. Reihenfolge = Rang, deshalb ist die Liste sortiert relevant.
+REJECT_GATES = [
+    "Earnings vor Verfall",
+    "keine Optionsdaten",
+    "IV/RV-Ratio zu niedrig",
+    "kein Strike unter dem Puffer",
+    "Bid/Ask unbrauchbar",
+    "Spread zu weit",
+    "Open Interest zu niedrig",
+    "IV unbrauchbar",
+    "Delta zu hoch",
+    "Rendite zu niedrig",
+    "EM-Sicherheit zu niedrig",
+]
+REJECT_RANK = {name: i for i, name in enumerate(REJECT_GATES)}
+
+# Welcher Regler in der Sidebar den jeweiligen Grund entschärft
+REJECT_HINTS = {
+    "kein Kurs": "— Yahoo liefert keine Daten",
+    "Preisfilter": "Aktienpreis Min / Max",
+    "Market Cap": "Min. Market Cap",
+    "keine Historie": "— Yahoo liefert keine Daten",
+    "kein Aufwärtstrend": "Nur Aufwärtstrend (SMA 200)",
+    "kein Verfall im DTE-Fenster": "DTE min / DTE max",
+    "Earnings vor Verfall": "Earnings vor Verfall ausschließen",
+    "keine Optionsdaten": "— Yahoo liefert keine Chain",
+    "IV/RV-Ratio zu niedrig": "Min. IV/RV-Ratio",
+    "kein Strike unter dem Puffer": "Puffer zum Kurs (%)",
+    "Bid/Ask unbrauchbar": "— Option wird faktisch nicht gehandelt",
+    "Spread zu weit": "Max. Spread (% vom Mid)",
+    "Open Interest zu niedrig": "Min. Open Interest",
+    "IV unbrauchbar": "— Yahoo liefert keine IV",
+    "Delta zu hoch": "Max. |Delta|",
+    "Rendite zu niedrig": "Mindestrendite p.a. (%)",
+    "EM-Sicherheit zu niedrig": "Min. EM-Sicherheit",
+}
+
+
 def evaluate_symbol(symbol, params):
     """Prüft ein Symbol über mehrere Verfallstage und liefert das beste
     Setup (oder None). Läuft im Worker-Thread - nur Roh-Datenfunktionen!"""
@@ -1096,53 +1150,76 @@ def evaluate_symbol(symbol, params):
         earn = snap["earnings"]
         earn_date = earn.date() if earn else None
 
+        # Tiefster erreichter Filter, damit die Diagnose den wirklich
+        # blockierenden Regler nennt statt eines Sammelgrunds.
+        deepest = [-1, "kein Strike erfüllt Filter"]
+
+        def reject(reason):
+            rank = REJECT_RANK[reason]
+            if rank > deepest[0]:
+                deepest[0], deepest[1] = rank, reason
+
         best = None
         for exp_str, exp_date, dte in expiries[:3]:
             if params["excl_earn"] and earn_date and today <= earn_date <= exp_date:
+                reject("Earnings vor Verfall")
                 continue
             try:
                 puts, _calls = chain_raw(symbol, exp_str, demo)
             except Exception:
+                reject("keine Optionsdaten")
                 continue
             if puts is None or len(puts) == 0:
+                reject("keine Optionsdaten")
                 continue
             iv_atm = atm_iv_from_chain(puts, price)
             T = dte / 365.0
             em_pct = (iv_atm * np.sqrt(T) * 100) if iv_atm else None
             vrp = (iv_atm / snap["rv30"]) if (iv_atm and snap["rv30"]) else None
             if params["min_vrp"] > 0 and vrp is not None and vrp < params["min_vrp"]:
+                reject("IV/RV-Ratio zu niedrig")
                 continue
 
             target_strike = price * (1 - params["puffer"] / 100)
             cand = puts[puts["strike"] <= target_strike].sort_values("strike", ascending=False)
+            if len(cand) == 0:
+                reject("kein Strike unter dem Puffer")
+                continue
             for _, o in cand.head(6).iterrows():
                 bid, ask = float(o["bid"]), float(o["ask"])
                 if not (np.isfinite(bid) and np.isfinite(ask)) or bid <= 0 or ask <= 0:
+                    reject("Bid/Ask unbrauchbar")
                     continue
                 mid = (bid + ask) / 2
                 spread_pct = (ask - bid) / mid * 100 if mid > 0 else 999
                 if spread_pct > params["max_spread"]:
+                    reject("Spread zu weit")
                     continue
                 oi = o.get("openInterest", 0)
                 oi = int(oi) if np.isfinite(oi) else 0
                 if oi < params["min_oi"]:
+                    reject("Open Interest zu niedrig")
                     continue
                 iv = float(o.get("impliedVolatility", np.nan))
                 if not np.isfinite(iv) or iv <= 0.01 or iv > 4:
                     iv = iv_atm or 0.0
                     if iv <= 0:
+                        reject("IV unbrauchbar")
                         continue
                 K = float(o["strike"])
                 delta = abs(calculate_bsm_delta(price, K, T, iv))
                 if delta > params["max_delta"]:
+                    reject("Delta zu hoch")
                     continue
                 prem = bid * 0.7 + ask * 0.3  # konservativ Richtung Bid
                 y_pa = prem / K * (365 / max(1, dte)) * 100
                 if y_pa < params["min_yield"]:
+                    reject("Rendite zu niedrig")
                     continue
                 puffer_pct = (price - K) / price * 100
                 em_safety = (puffer_pct / em_pct) if em_pct else 0.0
                 if em_pct and em_safety < params["min_em"]:
+                    reject("EM-Sicherheit zu niedrig")
                     continue
                 row = {
                     "expiry": exp_str, "tage": dte, "strike": K, "prem": prem,
@@ -1157,7 +1234,7 @@ def evaluate_symbol(symbol, params):
                 break  # höchster qualifizierender Strike je Verfall reicht
 
         if best is None:
-            return None, "kein Strike erfüllt Filter"
+            return None, deepest[1]
 
         info = info_raw(symbol, demo)
         analyst_txt, analyst_col = get_analyst_conviction(info)
@@ -1251,7 +1328,7 @@ if st.button("🚀 Profi-Scan starten", key="kombi_scan_pro", use_container_widt
                 res, reason = None, f"Crash: {exc}"
             if res:
                 all_results.append(res)
-            elif reason and not reason.startswith(("Preisfilter", "Market Cap")):
+            elif reason:
                 errors.append((sym, reason))
             progress.progress((i + 1) / len(filtered))
             if i % 10 == 0:
@@ -1278,8 +1355,13 @@ if results:
         st.warning(f"⚠️ Klumpenrisiko: {sec_counts.iloc[0]} von {len(results)} Setups "
                    f"aus dem Sektor **{sec_counts.index[0]}**.")
 
+    if len(results) > max_cards:
+        st.caption(f"Zeige die besten **{max_cards}** von {len(results)} Treffern. "
+                   f"Regler „Max. Karten anzeigen\" in der Sidebar erhöhen – oder die "
+                   f"vollständige Liste unten als Tabelle/CSV öffnen.")
+
     cols = st.columns(4)
-    for idx, res in enumerate(results[:24]):
+    for idx, res in enumerate(results[:max_cards]):
         with cols[idx % 4]:
             rsi_val = int(res["rsi"])
             rsi_style = ("color:#ef4444;" if rsi_val >= 70
@@ -1370,9 +1452,26 @@ if results:
                            "scan_ergebnisse.csv", "text/csv")
 
 if st.session_state.scan_errors:
-    with st.expander(f"🩺 Diagnose: {len(st.session_state.scan_errors)} Ticker übersprungen"):
-        diag = pd.DataFrame(st.session_state.scan_errors[:80], columns=["Ticker", "Grund"])
+    errs = st.session_state.scan_errors
+    with st.expander(f"🩺 Diagnose: {len(errs)} Ticker ohne Treffer - welcher Filter blockt?"):
+        st.caption("Gezählt wird je Ticker der **späteste** Filter, den ein Kandidat erreicht hat. "
+                   "Das ist der Regler, der den Treffer zuletzt gekostet hat - ganz oben steht "
+                   "also die Stellschraube mit dem größten Hebel.")
+        counts = pd.Series([r for _sym, r in errs]).value_counts()
+        agg = counts.rename_axis("Grund").reset_index(name="Ticker")
+        agg["Anteil"] = (agg["Ticker"] / len(errs) * 100).round(1)
+        agg["Stellschraube"] = agg["Grund"].map(REJECT_HINTS).fillna("—")
+        st.dataframe(
+            agg.style.format({"Anteil": "{:.1f} %"})
+               .bar(subset=["Ticker"], color="#fca5a5"),
+            use_container_width=True, hide_index=True)
+
+        st.markdown("**Einzelne Ticker**")
+        diag = pd.DataFrame(errs[:120], columns=["Ticker", "Grund"])
         st.dataframe(diag, use_container_width=True, hide_index=True)
+        if len(errs) > 120:
+            st.caption(f"… {len(errs) - 120} weitere ausgeblendet. "
+                       "Die Zählung oben umfasst alle.")
 
 
 # =====================================================================
