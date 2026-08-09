@@ -179,14 +179,6 @@ def atm_iv_from_chain(chain, price):
     return None
 
 
-def position_size(capital, max_pos_pct, strike):
-    """Kontrakte & Kapitalbindung für einen Cash-Secured Put."""
-    if strike <= 0:
-        return 0, 0.0
-    budget = capital * max_pos_pct / 100.0
-    contracts = int(budget // (strike * 100))
-    return contracts, contracts * strike * 100
-
 # === MATH END ===
 
 # =====================================================================
@@ -680,55 +672,258 @@ def journal_add(entry):
 
 
 # =====================================================================
+# --- HILFETEXTE (Tooltips der Sidebar) -------------------------------
+#     Aufbau je Text: Was macht der Filter · Empfehlung · Warum
+# =====================================================================
+
+H_DEMO = """
+Erzeugt deterministische Testdaten (Kurse, Option-Chains, News). Die App ist
+damit komplett ohne Internet und ohne Yahoo prüfbar.
+
+**Empfehlung:** AUS für echte Entscheidungen. AN zum Ausprobieren oder wenn
+Yahoo gerade drosselt.
+
+**Warum:** Die Zahlen sind synthetisch, laufen aber durch dieselben Formeln.
+Ideal, um die Filterlogik zu verstehen, ohne in Rate-Limits zu laufen –
+Cloud-Server werden von Yahoo regelmäßig ausgesperrt.
+"""
+
+H_FAST = """
+Scannt statt des vollen Universums nur die 40 liquidesten Standardwerte.
+
+**Empfehlung:** AN für den ersten Blick am Morgen, AUS für die eigentliche
+Trade-Suche.
+
+**Warum:** Ein Vollscan zieht pro Ticker mehrere Abfragen (Chain, Historie,
+Stammdaten) und dauert 2–5 Minuten. Der Schnell-Modus liefert in etwa
+20 Sekunden ein Bild – findet dafür naturgemäß keine Nischenwerte.
+"""
+
+H_UNIVERSE = """
+Legt fest, welches Universum durchsucht wird.
+
+* **S&P 500 & Tech** – Einzelaktien, größte Auswahl, höchste Prämien
+* **Nur Sektor-ETFs** – XLK, XLF, XLE & Co.: keine Einzelwert-Bomben, keine Earnings
+* **Alles kombinieren** – beides zusammen
+
+**Empfehlung:** ETFs zum Einstieg, Einzelaktien wenn du bewusst bestimmte
+Werte ins Depot nehmen willst.
+
+**Warum:** Bei einem Cash-Secured Put kaufst du im Ernstfall die Aktie. Ein
+breiter ETF fällt selten über Nacht 30 %, eine Einzelaktie nach schlechten
+Zahlen schon.
+"""
+
+H_PUFFER = """
+Mindestabstand zwischen aktuellem Kurs und Strike. Bei 12 % und Kurs 100 $
+werden nur Strikes bis 88 $ berücksichtigt.
+
+**Empfehlung:** 10–15 % bei 30–45 Tagen Laufzeit.
+
+**Warum:** Der Puffer ist dein Sicherheitsabstand bis zur Andienung. Unter
+8 % wirst du bei jedem normalen Rücksetzer angedient. Über 20 % bleibt kaum
+noch Prämie übrig, die den Aufwand lohnt. Achtung: Bei aktiver
+Regime-Automatik wird dieser Wert in nervösen Marktphasen automatisch erhöht.
+"""
+
+H_YIELD = """
+Annualisierte Prämienrendite, gerechnet auf das gebundene Kapital
+(Strike × 100).
+
+**Empfehlung:** 8–15 %.
+
+**Warum:** Unter etwa 5 % lohnt das Andienungsrisiko nicht – so viel bekommst
+du am Geldmarkt praktisch risikofrei. Über 25 % ist meist ein Warnsignal:
+So viel Prämie zahlt der Markt nur, wenn er ein Ereignis einpreist (Bilanz,
+Übernahme, Prozess). Setz den Wert also **nicht zu hoch** – sonst filterst du
+genau die soliden Kandidaten weg und behältst die Wackelkandidaten.
+"""
+
+H_DTE = """
+Restlaufzeit der Option in Tagen (Days To Expiration). Der Scanner prüft
+alle Verfallstermine in dieser Spanne und nimmt je Wert den besten.
+
+**Empfehlung:** 30 bis 45 Tage.
+
+**Warum:** In diesem Fenster ist der Zeitwertverfall pro Tag am effizientesten.
+Unter 15 Tagen ist die Prämie mickrig und das Gamma-Risiko hoch – kleine
+Kursbewegungen reißen die Position dann schnell ins Minus. Über 60 Tagen
+bindest du dein Kapital sehr lange für vergleichsweise wenig Zusatzprämie.
+"""
+
+H_DELTA = """
+Delta entspricht grob der Wahrscheinlichkeit, dass die Option im Geld
+verfällt – du also angedient wirst. 0,30 heißt rund 30 % Andienungs-
+wahrscheinlichkeit, also etwa 70 % POP.
+
+**Empfehlung:** 0,20–0,30. Konservativ: 0,15.
+
+**Warum:** Das ist der direkteste Risikoregler der App. Niedriges Delta heißt
+weit aus dem Geld: sicher, aber wenig Prämie. Über 0,35 wirst du statistisch
+bei jedem dritten Trade angedient – das ist nur in Ordnung, wenn du die Aktie
+tatsächlich im Depot haben möchtest.
+"""
+
+H_PRICE = """
+Kursspanne der zu scannenden Aktien.
+
+**Empfehlung:** 40 $ bis 600 $.
+
+**Warum:** Unter etwa 30 $ sind die Prämien absolut so klein, dass Gebühren
+einen spürbaren Teil auffressen. Nach oben ist es eine reine Kapitalfrage:
+Ein Put auf einen 900-$-Wert bindet 90.000 $ je Kontrakt. Stell das Maximum
+so ein, dass ein einzelner Kontrakt bequem in dein Depot passt.
+"""
+
+H_MCAP = """
+Mindest-Börsenwert des Unternehmens in Milliarden Dollar.
+
+**Empfehlung:** 20 Mrd. $ und mehr.
+
+**Warum:** Große Unternehmen haben liquidere Optionsmärkte, engere Spreads und
+gehen nicht über Nacht pleite. Bei Small Caps unter 5 Mrd. $ ist die Prämie
+verlockend – aber genau dort passieren die Minus-40-%-Tage. Hinweis: Für ETFs
+greift dieser Filter nicht.
+"""
+
+H_OI = """
+Open Interest: Anzahl offener Kontrakte in genau dieser Option.
+
+**Empfehlung:** mindestens 50, besser 100.
+
+**Warum:** Der beste Liquiditätsindikator. Bei Open Interest unter 20 findest
+du keinen Käufer zu einem fairen Preis – weder beim Einstieg noch, was
+deutlich schlimmer ist, beim vorzeitigen Schließen der Position. Du sitzt dann
+in der Option fest, bis sie ausläuft.
+"""
+
+H_SPREAD = """
+Abstand zwischen Geld- und Briefkurs, in Prozent der Mitte.
+
+**Empfehlung:** maximal 10–15 %.
+
+**Warum:** Der Spread ist ein garantierter Verlust, den du beim Ein- und
+Ausstieg bezahlst. Bei 20 % Spread verschenkst du ein Fünftel deiner Prämie an
+den Market Maker, bevor der Trade überhaupt läuft. Die App rechnet die Prämie
+zwar bewusst konservativ, ein enger Spread bleibt trotzdem Pflicht.
+"""
+
+H_EM = """
+Verhältnis deines Puffers zum Expected Move – also zu der Kursbewegung, die
+der Optionsmarkt bis zum Verfall selbst einpreist. 1,0 bedeutet: Dein Puffer
+entspricht exakt der erwarteten Schwankung.
+
+**Empfehlung:** 1,25–1,5.
+
+**Warum:** Der ehrlichste Filter der App. Ein 12-%-Puffer klingt sicher – bei
+einer hochvolatilen Aktie mit 15 % Expected Move ist er es nicht. Dieser Wert
+normiert deinen Puffer auf die tatsächliche Nervosität des jeweiligen Papiers.
+Unter 1,0 verkaufst du Optionen, die der Markt selbst als gefährdet einstuft.
+"""
+
+H_VRP = """
+Verhältnis von impliziter zu realisierter Volatilität – die
+Volatilitätsrisikoprämie. 0 schaltet den Filter ab.
+
+**Empfehlung:** 1,1–1,2.
+
+**Warum:** Als Optionsverkäufer verdienst du daran, dass der Markt die
+künftige Schwankung überschätzt. Liegt IV/RV über 1, wird dir mehr Vola
+bezahlt, als die Aktie zuletzt tatsächlich geliefert hat – genau die Kante,
+von der diese Strategie lebt. Unter 1 verkaufst du zu billig. Vorsicht bei
+Extremwerten über 2: Die stammen fast immer von einem bekannten Termin
+(Earnings, Zulassung, Urteil).
+"""
+
+H_TREND = """
+Zeigt nur Aktien, die über ihrer 200-Tage-Linie notieren.
+
+**Empfehlung:** AN, wenn du das Setup ruhig halten willst. AUS, wenn du gezielt
+günstig einsammeln möchtest.
+
+**Warum:** Beim Cash-Secured Put wettest du darauf, dass die Aktie nicht
+deutlich fällt – in einem intakten Aufwärtstrend arbeitet der Markt für dich.
+Umgekehrt liegen die dicksten Prämien bei abgestraften Werten. Dort solltest
+du aber wirklich überzeugt sein, dass du die Aktie ins Depot nehmen würdest.
+"""
+
+H_EARN = """
+Filtert alle Kandidaten heraus, deren Quartalszahlen vor dem Verfallstag
+liegen.
+
+**Empfehlung:** AN lassen.
+
+**Warum:** Earnings sind der häufigste Grund für Kurslücken von 10–20 % über
+Nacht. Dagegen hilft kein Puffer und kein Stop, weil der Kurs die Lücke
+überspringt. Die höhere Prämie vor Zahlen ist keine Gratis-Rendite, sondern
+exakt die Bezahlung für dieses Gap-Risiko. Nur bewusst und in kleiner Größe
+abschalten.
+"""
+
+H_REGIME = """
+Verschärft Puffer und EM-Sicherheit automatisch, wenn das Dashboard oben
+Alarm oder Überhitzung meldet (hoher VIX, überkaufter Nasdaq).
+
+**Empfehlung:** AN lassen.
+
+**Warum:** Genau dann, wenn die Prämien am verlockendsten aussehen, ist das
+Risiko am größten. Die Automatik zwingt dich in nervösen Phasen zu mehr
+Abstand, statt dass du die fetten Prämien einsammelst und beim nächsten
+Abverkauf angedient wirst. Ist die Anpassung aktiv, wird sie dir oberhalb des
+Scanners eingeblendet.
+"""
+
+
+# =====================================================================
 # --- SIDEBAR ---------------------------------------------------------
 # =====================================================================
 
 with st.sidebar:
     st.title("🛡️ Scanner-Setup")
 
-    DEMO = st.toggle("🧪 Demo-Modus (Offline-Daten)", value=False, key="demo_mode",
-                     help="Erzeugt realistische Testdaten - App komplett ohne Internet/Yahoo prüfbar.")
-    fast_mode = st.toggle("⚡ Schnell-Modus (40 Top-Werte)", value=False, key="fast_mode")
+    DEMO = st.toggle("🧪 Demo-Modus (Offline-Daten)", value=False, key="demo_mode", help=H_DEMO)
+    fast_mode = st.toggle("⚡ Schnell-Modus (40 Top-Werte)", value=False, key="fast_mode", help=H_FAST)
 
     scan_mode = st.selectbox("🎯 Markt-Auswahl",
                              ["S&P 500 & Tech", "Nur Sektor-ETFs", "Alles kombinieren"],
-                             key="scan_mode_selection")
+                             key="scan_mode_selection", help=H_UNIVERSE)
 
     with st.expander("📊 Strategie-Parameter", expanded=True):
-        otm_puffer_slider = st.number_input("Puffer zum Kurs (%)", 3, 30, 12, key="puffer_sid")
-        min_yield_pa = st.number_input("Mindestrendite p.a. (%)", 0, 100, 5, key="yield_sid")
+        otm_puffer_slider = st.number_input("Puffer zum Kurs (%)", 3, 30, 12, key="puffer_sid",
+                                            help=H_PUFFER)
+        min_yield_pa = st.number_input("Mindestrendite p.a. (%)", 0, 100, 5, key="yield_sid",
+                                       help=H_YIELD)
         dte_c1, dte_c2 = st.columns(2)
         with dte_c1:
-            dte_min = st.number_input("DTE min", 5, 90, 15, key="dte_min")
+            dte_min = st.number_input("DTE min", 5, 90, 15, key="dte_min", help=H_DTE)
         with dte_c2:
-            dte_max = st.number_input("DTE max", 10, 120, 45, key="dte_max")
-        max_delta = st.slider("Max. |Delta| (Andienungs-Wkt.)", 0.05, 0.50, 0.30, 0.05, key="delta_sid")
+            dte_max = st.number_input("DTE max", 10, 120, 45, key="dte_max", help=H_DTE)
+        max_delta = st.slider("Max. |Delta| (Andienungs-Wkt.)", 0.05, 0.50, 0.30, 0.05,
+                              key="delta_sid", help=H_DELTA)
         st.write("Aktienpreis ($)")
         c1, c2 = st.columns(2)
         with c1:
-            min_stock_price = st.number_input("Min", 0, 2000, 40, key="p_min")
+            min_stock_price = st.number_input("Min", 0, 2000, 40, key="p_min", help=H_PRICE)
         with c2:
-            max_stock_price = st.number_input("Max", 0, 5000, 600, key="p_max")
+            max_stock_price = st.number_input("Max", 0, 5000, 600, key="p_max", help=H_PRICE)
 
     with st.expander("🔍 Qualitäts-Filter", expanded=False):
         min_mkt_cap = st.select_slider("Min. Market Cap (Mrd. $)",
                                        options=[1, 5, 10, 20, 50, 100, 500, 1000],
-                                       value=20, key="mkt_cap_sid")
-        min_oi = st.number_input("Min. Open Interest", 0, 5000, 50, key="oi_sid",
-                                 help="Schützt vor illiquiden Optionen.")
-        max_spread_pct = st.number_input("Max. Spread (% vom Mid)", 1, 60, 15, key="spread_sid")
+                                       value=20, key="mkt_cap_sid", help=H_MCAP)
+        min_oi = st.number_input("Min. Open Interest", 0, 5000, 50, key="oi_sid", help=H_OI)
+        max_spread_pct = st.number_input("Max. Spread (% vom Mid)", 1, 60, 15, key="spread_sid",
+                                         help=H_SPREAD)
         min_em_safety = st.slider("Min. EM-Sicherheit (Puffer / Expected Move)",
-                                  0.0, 3.0, 1.0, 0.25, key="em_sid")
+                                  0.0, 3.0, 1.0, 0.25, key="em_sid", help=H_EM)
         min_vrp = st.slider("Min. IV/RV-Ratio (0 = aus)", 0.0, 2.0, 0.0, 0.1, key="vrp_sid",
-                            help="Vola-Prämie: nur verkaufen, wenn implizite Vola über der realisierten liegt.")
-        only_uptrend = st.checkbox("Nur Aufwärtstrend (SMA 200)", value=False, key="trend_sid")
-        exclude_earnings = st.checkbox("Earnings vor Verfall ausschließen", value=True, key="earn_sid")
-
-    with st.expander("💰 Kapital & Risiko", expanded=False):
-        capital = st.number_input("Verfügbares Kapital ($)", 1000, 10_000_000, 50_000, step=1000, key="cap_sid")
-        max_pos_pct = st.slider("Max. Kapital je Position (%)", 5, 100, 20, key="pos_sid")
-        regime_auto = st.checkbox("Markt-Regime automatisch einrechnen", value=True, key="regime_sid",
-                                  help="Bei Markt-Alarm/Überhitzung werden Puffer & EM-Sicherheit automatisch verschärft.")
+                            help=H_VRP)
+        only_uptrend = st.checkbox("Nur Aufwärtstrend (SMA 200)", value=False, key="trend_sid",
+                                   help=H_TREND)
+        exclude_earnings = st.checkbox("Earnings vor Verfall ausschließen", value=True,
+                                       key="earn_sid", help=H_EARN)
+        regime_auto = st.checkbox("Markt-Regime automatisch einrechnen", value=True,
+                                  key="regime_sid", help=H_REGIME)
 
     if DEMO:
         st.caption("🧪 Demo aktiv: alle Kurse, Chains & News sind synthetisch.")
@@ -968,7 +1163,6 @@ def evaluate_symbol(symbol, params):
         analyst_txt, analyst_col = get_analyst_conviction(info)
         sector = info.get("sector") or ("ETF" if is_etf else "—")
         s_val = stars_from(analyst_txt, snap["rsi"], snap["uptrend"], best["vrp"])
-        contracts, cap_used = position_size(params["capital"], params["max_pos_pct"], best["strike"])
 
         earn_str = earn_date.strftime("%d.%m.%y") if earn_date else "---"
         earn_risk = bool(earn_date and today <= earn_date <= datetime.strptime(best["expiry"], "%Y-%m-%d").date())
@@ -981,7 +1175,7 @@ def evaluate_symbol(symbol, params):
             "stars_str": "⭐" * max(1, int(s_val)) if s_val >= 1 else "⚠️",
             "analyst_label": analyst_txt, "analyst_color": analyst_col,
             "sector": sector, "earn": earn_str, "earn_risk": earn_risk,
-            "contracts": contracts, "cap_used": cap_used, **best,
+            **best,
         }, None
     except Exception as exc:
         return None, f"Fehler: {type(exc).__name__}: {exc}"
@@ -995,8 +1189,7 @@ if st.button("🚀 Profi-Scan starten", key="kombi_scan_pro", use_container_widt
         "max_delta": float(max_delta), "min_oi": int(min_oi),
         "max_spread": float(max_spread_pct), "min_em": eff_min_em,
         "min_vrp": float(min_vrp), "only_uptrend": only_uptrend,
-        "excl_earn": exclude_earnings, "capital": float(capital),
-        "max_pos_pct": float(max_pos_pct),
+        "excl_earn": exclude_earnings,
     }
     universe = build_universe(scan_mode, fast_mode, DEMO)
     universe = sorted(set(str(t).strip().upper() for t in universe if t))
@@ -1099,10 +1292,8 @@ if results:
             s_color = "#10b981" if res["uptrend"] else "#3b82f6"
             vrp_txt = f"{res['vrp']:.2f}" if res["vrp"] else "—"
             vrp_col = "#10b981" if (res["vrp"] or 0) >= 1.2 else "#6b7280"
-            if res["contracts"] >= 1:
-                size_txt = f"{res['contracts']}x · {res['cap_used']:,.0f}$"
-            else:
-                size_txt = f"0x (braucht {res['strike'] * 100:,.0f}$)"
+            # Cash-Bedarf je Kontrakt - reine Info aus dem Strike, kein Filter
+            secure_txt = f"{res['strike'] * 100:,.0f}$ / Kontrakt"
             border, shadow, bg = (("3px solid #ef4444", "0 4px 12px rgba(239,68,68,0.2)", "#fffcfc")
                                   if res["earn_risk"]
                                   else ("1px solid #e5e7eb", "0 2px 4px rgba(0,0,0,0.05)", "#ffffff"))
@@ -1146,7 +1337,7 @@ if results:
 <span>OI {res['oi']} · Spr. {res['spread_pct']:.0f}%</span>
 </div>
 <div style="display:flex; justify-content:space-between; font-size:0.62em; color:#4b5563; margin-bottom:8px;">
-<span>💰 {size_txt}</span>
+<span>💵 {secure_txt}</span>
 <span style="font-weight:800; color:{'#ef4444' if res['earn_risk'] else '#6b7280'};">{'⚠️' if res['earn_risk'] else '🗓️'} {res['earn']}</span>
 </div>
 <div style="background:{res['analyst_color']}10; color:{res['analyst_color']}; padding:6px; border-radius:6px; border-left:3px solid {res['analyst_color']}; font-size:0.65em; font-weight:800;">
@@ -1169,11 +1360,11 @@ if results:
         tbl = pd.DataFrame(results)[[
             "symbol", "sector", "price", "strike", "expiry", "tage", "prem",
             "y_pa", "puffer", "delta", "pop", "em_safety", "vrp", "oi",
-            "spread_pct", "rsi", "contracts", "cap_used", "earn", "stars_val"]]
+            "spread_pct", "rsi", "earn", "stars_val"]]
         tbl.columns = ["Symbol", "Sektor", "Kurs", "Strike", "Verfall", "DTE",
                        "Prämie", "Yield p.a.%", "Puffer%", "Delta", "POP%",
                        "EM-Sich.", "IV/RV", "OI", "Spread%", "RSI",
-                       "Kontrakte", "Kapital $", "Earnings", "Sterne"]
+                       "Earnings", "Sterne"]
         st.dataframe(tbl.round(2), use_container_width=True, hide_index=True)
         st.download_button("⬇️ CSV herunterladen", tbl.to_csv(index=False).encode(),
                            "scan_ergebnisse.csv", "text/csv")
