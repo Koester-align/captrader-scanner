@@ -1,0 +1,12 @@
+# Laufzeit-Dateien der Streamlit-App (entstehen lokal)
+depot.json
+trade_journal.csv
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# System
+.DS_Store

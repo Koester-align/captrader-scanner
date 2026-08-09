@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CapTrader Scanner</title>
+<style>
+/* ==== Design-Token: Papier, Tinte, Signalblau, Rendite-Grün, Risiko-Rot, Bernstein ==== */
+:root{
+  --paper:#F4F6F9; --card:#FFFFFF; --ink:#141C26; --mut:#5E6E7F; --faint:#93A1B0;
+  --line:#E4E9F0; --accent:#2E5BFF; --accent-deep:#1E3FD1; --accent-soft:#EBF0FF;
+  --pos:#0E9F6E; --pos-bg:#E6F6EF; --neg:#E5484D; --neg-bg:#FDECEC;
+  --warn:#C97706; --warn-bg:#FFF3E0;
+  --r:14px; --sh:0 1px 2px rgba(20,28,38,.05),0 6px 16px rgba(20,28,38,.05);
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+.wrap{max-width:620px;margin:0 auto;padding:0 16px}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+button{font:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+
+/* ---- Kopf ---- */
+.top{padding:18px 0 4px}
+.top h1{margin:0;font-size:19px;font-weight:800;letter-spacing:-.02em}
+.top .demo{display:inline-block;margin-left:8px;vertical-align:2px;
+  font-size:10.5px;font-weight:700;color:var(--warn);background:var(--warn-bg);
+  border-radius:20px;padding:2px 8px}
+.top p{margin:2px 0 0;font-size:12.5px;color:var(--mut)}
+
+/* ---- Sektionen ---- */
+main section{display:none;padding-top:14px}
+main section.active{display:block}
+.sect{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--faint);margin:22px 0 8px}
+.hint{font-size:12.5px;color:var(--mut);line-height:1.55;margin:8px 0}
+
+/* ---- Karten & Statuszeilen ---- */
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--sh);padding:14px 16px;margin-bottom:12px}
+.status{display:flex;gap:12px;align-items:flex-start;border-left:4px solid var(--mut)}
+.status .dot{width:10px;height:10px;border-radius:50%;margin-top:5px;flex:none}
+.status b{font-size:15px}
+.status p{margin:2px 0 0;font-size:13px;color:var(--mut)}
+
+/* ---- Statistik-Kacheln ---- */
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 13px}
+.tile small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--faint)}
+.tile .v{font-size:20px;font-weight:800;margin-top:3px}
+.tile .s{font-size:12px;font-weight:700;margin-top:1px}
+
+/* ---- Segmente (Szenario, Presets, Put/Call) ---- */
+.seg{display:flex;background:#E9EDF3;border-radius:11px;padding:3px;gap:3px}
+.seg button{flex:1;border:0;background:transparent;border-radius:9px;padding:9px 6px;
+  font-size:13px;font-weight:700;color:var(--mut)}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(20,28,38,.12)}
+
+/* ---- Formular-Zeilen ---- */
+.frow{padding:13px 0;border-bottom:1px solid var(--line)}
+.frow:last-child{border-bottom:0}
+.frow .l1{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.frow label{font-size:14px;font-weight:600}
+.frow .val{font-size:14px;font-weight:800}
+.frow .sub{font-size:12px;color:var(--mut);margin-top:1px}
+.frow input[type=range]{width:100%;margin:10px 0 0;accent-color:var(--accent)}
+.frow input[type=number]{width:92px;border:1px solid var(--line);border-radius:9px;
+  padding:8px 10px;font:inherit;font-weight:700;text-align:right;background:#FBFCFE}
+.pair{display:flex;align-items:center;gap:8px}
+.pair span{color:var(--faint)}
+.switch{appearance:none;width:46px;height:28px;border-radius:20px;background:#D6DDE6;
+  position:relative;flex:none;transition:background .15s;border:0}
+.switch:checked{background:var(--pos)}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;
+  border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .15s}
+.switch:checked::after{left:21px}
+details.pro{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  margin:12px 0;box-shadow:var(--sh)}
+details.pro>summary{list-style:none;display:flex;justify-content:space-between;align-items:center;
+  padding:13px 16px;font-size:14px;font-weight:700;cursor:pointer}
+details.pro>summary::after{content:"›";color:var(--faint);font-size:18px;transform:rotate(90deg);transition:transform .15s}
+details.pro[open]>summary::after{transform:rotate(-90deg)}
+details.pro .inner{padding:0 16px 6px}
+
+/* ---- Buttons ---- */
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:14px;
+  background:var(--accent);color:#fff;font-size:15px;font-weight:800;box-shadow:var(--sh)}
+.btn:active{background:var(--accent-deep)}
+.ghost{display:inline-block;border:1px solid var(--line);background:var(--card);color:var(--accent);
+  border-radius:10px;padding:8px 13px;font-size:13px;font-weight:700}
+.link{background:none;border:0;color:var(--accent);font-size:13px;font-weight:700;padding:4px 0}
+
+/* ---- Trade-Tickets (Scanner-Ergebnisse) ---- */
+.ticket{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--sh);padding:15px 16px;margin-bottom:12px}
+.ticket .head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.ticket .sym{font-size:17px;font-weight:800;letter-spacing:-.01em}
+.ticket .sym .k{font-size:12px;font-weight:700;color:var(--mut);margin-left:6px;white-space:nowrap}
+.ticket .sector{font-size:11.5px;color:var(--mut);font-weight:600;margin-top:2px}
+.stars{font-size:13px;letter-spacing:1.5px;color:#E8A426;white-space:nowrap}
+.stars i{font-style:normal;color:#D8DFE8}
+.tchip{display:inline-block;font-size:10.5px;font-weight:800;padding:3px 8px;
+  border-radius:6px;margin-left:6px;vertical-align:2px}
+.tchip.pos{background:var(--pos-bg);color:var(--pos)}
+.tchip.dip{background:var(--accent-soft);color:var(--accent-deep)}
+.pill{font-size:11px;font-weight:800;border-radius:20px;padding:3px 9px;white-space:nowrap}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;margin:12px 0 4px}
+.hero .big{font-size:31px;font-weight:850;line-height:1;white-space:nowrap}
+.hero .big small{display:block;font-size:10px;font-weight:800;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--faint);margin-bottom:5px;white-space:nowrap}
+.hero .side{text-align:right;font-size:12px;color:var(--mut);line-height:1.45}
+.hero .side b{display:block;font-size:14.5px;color:var(--ink);white-space:nowrap}
+.hero .side span{white-space:nowrap}
+
+/* Signature: Sicherheits-Leiste */
+.band{margin:12px 0 4px}
+.band .track{position:relative;height:10px;border-radius:6px;background:#EDF1F6;overflow:visible}
+.band .zone{position:absolute;top:0;height:100%;border-radius:6px}
+.band .z-em{background:#FFE3B8}
+.band .z-safe{background:#BFE9D6}
+.band .z-risk{background:#F6C6C9}
+.band .mk{position:absolute;top:-3px;width:3px;height:16px;border-radius:2px;background:var(--ink)}
+.band .mk.price{width:10px;height:10px;top:0;border-radius:50%;background:var(--ink);
+  border:2px solid #fff;box-shadow:0 0 0 1px var(--line)}
+.band .lab{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+  font-size:11px;color:var(--mut);margin-top:6px}
+.band .lab span{white-space:nowrap}
+.band .lab .mid{flex:1;min-width:0;text-align:center;overflow:hidden;text-overflow:ellipsis}
+.band .lab b{color:var(--ink)}
+
+/* Fakten-Kacheln mit Ampel-Logik */
+.facts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:12px 0 2px}
+.fact{border-radius:10px;padding:8px 10px;border-left:3px solid var(--mut);background:#F1F4F8}
+.fact small{display:block;font-size:9.5px;font-weight:800;letter-spacing:.05em;
+  text-transform:uppercase;color:var(--mut);white-space:nowrap}
+.fact b{font-size:16.5px;white-space:nowrap}
+.fact.blue{border-color:var(--accent);background:var(--accent-soft)}
+.fact.blue b{color:var(--accent-deep)}
+.fact.ok{border-color:var(--pos);background:var(--pos-bg)}
+.fact.ok b{color:var(--pos)}
+.fact.mid{border-color:var(--warn);background:var(--warn-bg)}
+.fact.mid b{color:var(--warn)}
+.fact.bad{border-color:var(--neg);background:var(--neg-bg)}
+.fact.bad b{color:var(--neg)}
+
+.meta{display:flex;justify-content:space-between;align-items:center;gap:8px;
+  font-size:12px;color:var(--mut);margin:10px 0 0}
+.meta .num{white-space:nowrap}
+.astrip{margin-top:10px;padding:8px 11px;border-radius:10px;font-size:12px;
+  font-weight:750;line-height:1.4;border-left:3px solid}
+.xtra{border-top:1px dashed var(--line);margin-top:12px;padding-top:10px;display:grid;
+  grid-template-columns:1fr 1fr;gap:9px 14px;font-size:12.5px}
+.xtra div small{display:block;color:var(--faint);font-size:10.5px;font-weight:700;
+  letter-spacing:.05em;text-transform:uppercase}
+.xtra b{white-space:nowrap}
+.xtra .full{grid-column:1/-1}
+.xtra .full b{white-space:normal}
+.tfoot{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+[hidden]{display:none!important}
+
+/* ---- Listenzeilen (Depot & Journal) ---- */
+.rowc{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--sh);padding:13px 15px;margin-bottom:10px}
+.rowc .r1{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.rowc .r1 .t{font-size:15.5px;font-weight:800}
+.rowc .r1 .t span{font-size:12px;font-weight:600;color:var(--mut);margin-left:6px}
+.rowc .pl{text-align:right}
+.rowc .pl b{font-size:15.5px}
+.rowc .pl small{display:block;font-size:11.5px;color:var(--mut)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.chip{font-size:11.5px;font-weight:700;border-radius:8px;padding:4px 9px;background:#EEF2F7;color:var(--mut)}
+.chip.pos{background:var(--pos-bg);color:var(--pos)}
+.chip.neg{background:var(--neg-bg);color:var(--neg)}
+.chip.blue{background:var(--accent-soft);color:var(--accent-deep)}
+.chip.warn{background:var(--warn-bg);color:var(--warn)}
+.rowx{border-top:1px dashed var(--line);margin-top:10px;padding-top:9px;font-size:12.5px;color:var(--mut)}
+.rowx .grid2{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}
+.rowx .grid2 b{display:block;color:var(--ink);font-size:12.5px}
+.editrow{display:flex;gap:8px;margin-top:9px;align-items:center;font-size:12.5px;color:var(--mut)}
+.editrow input{width:84px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;
+  font:inherit;font-weight:700;text-align:right}
+
+/* ---- Tabellen (Option-Chain) ---- */
+.twrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+table{border-collapse:collapse;width:100%;min-width:480px;font-size:12.5px}
+th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);background:#FAFBFD}
+th:first-child,td:first-child{text-align:left}
+tr:last-child td{border-bottom:0}
+tr.safe td{background:var(--pos-bg)}
+td .okdot{color:var(--pos);font-weight:800}
+
+/* ---- Cockpit ---- */
+.mets{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:12px 0}
+.met{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.met small{display:block;font-size:10px;font-weight:700;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--faint)}
+.met b{font-size:15.5px}
+.searchrow{display:flex;gap:8px}
+.searchrow input{flex:1;border:1px solid var(--line);border-radius:11px;padding:11px 13px;
+  font:inherit;font-weight:700;text-transform:uppercase;background:var(--card)}
+.searchrow .btn{width:auto;padding:11px 18px}
+.pivrow{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;font-size:11px;color:var(--mut)}
+.pivrow b{display:block;font-size:12.5px;color:var(--ink)}
+
+/* ---- Journal ---- */
+.jstats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+select{border:1px solid var(--line);border-radius:9px;padding:7px 9px;font:inherit;
+  font-weight:700;background:var(--card);color:var(--ink)}
+.jres{width:96px;border:1px solid var(--line);border-radius:9px;padding:7px 9px;
+  font:inherit;font-weight:700;text-align:right}
+
+/* ---- Leere Zustände ---- */
+.empty{border:1.5px dashed #CBD5E1;border-radius:var(--r);padding:22px 16px;text-align:center;
+  color:var(--mut);font-size:13.5px}
+.empty b{display:block;color:var(--ink);font-size:14.5px;margin-bottom:3px}
+
+/* ---- Bottom-Navigation ---- */
+nav{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.94);
+  backdrop-filter:blur(10px);border-top:1px solid var(--line);z-index:40;
+  padding-bottom:env(safe-area-inset-bottom)}
+nav .wrap{display:flex}
+nav button{flex:1;background:none;border:0;padding:9px 2px 8px;color:var(--faint);
+  font-size:10.5px;font-weight:700;display:flex;flex-direction:column;align-items:center;gap:3px}
+nav button svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
+nav button.on{color:var(--accent)}
+
+.toast{position:fixed;bottom:calc(78px + env(safe-area-inset-bottom));left:50%;
+  transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;
+  border-radius:24px;font-size:13px;font-weight:600;opacity:0;transition:opacity .2s;
+  pointer-events:none;z-index:99;box-shadow:0 6px 20px rgba(20,28,38,.25)}
+.toast.show{opacity:1}
+footer{margin:26px 0 6px;font-size:11px;color:var(--faint);line-height:1.6}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ================= RESPONSIVE: Tablet & Desktop ================= */
+#cockpit{margin-top:14px}
+.ck-a>.panel.status{margin-top:0}
+
+@media (hover:hover){
+  .btn:hover{background:var(--accent-deep)}
+  .ghost:hover{border-color:var(--accent);background:var(--accent-soft)}
+  .link:hover{text-decoration:underline}
+  .seg button:not(.on):hover{color:var(--ink)}
+  nav button:hover{color:var(--ink)}
+  nav button.on:hover{color:var(--accent-deep)}
+  .ticket,.rowc,.tile{transition:box-shadow .15s,transform .15s}
+  .ticket:hover,.rowc:hover{box-shadow:0 2px 4px rgba(20,28,38,.07),0 10px 24px rgba(20,28,38,.09);
+    transform:translateY(-1px)}
+  .rowc .r1[data-act]:hover .t{color:var(--accent-deep)}
+  details.pro>summary:hover{color:var(--accent-deep)}
+  select:hover,input[type=number]:hover{border-color:#C7D2E0}
+}
+
+/* --- ab 700 px: Karten & Listen mehrspaltig --- */
+@media (min-width:700px){
+  #results{columns:2;column-gap:12px}
+  #results .ticket{break-inside:avoid}
+  #results:has(.empty){columns:1}
+  .facts div b{font-size:15.5px}
+}
+@media (min-width:900px){
+  #dList,#jList{columns:2;column-gap:12px}
+  #dList .rowc,#jList .rowc{break-inside:avoid}
+  #jList:has(.empty),#dList:has(.empty){columns:1}
+  #scnSeg,#presetSeg{max-width:460px}
+  .jstats{max-width:640px}
+}
+
+/* --- ab 860 px: Navigation als Top-Bar statt Bottom-Bar --- */
+@media (min-width:860px){
+  body{padding-bottom:32px}
+  nav{position:sticky;top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--line)}
+  nav .wrap{gap:4px;justify-content:flex-start}
+  nav button{flex:0 0 auto;flex-direction:row;gap:8px;font-size:13.5px;
+    padding:13px 16px;border-bottom:2px solid transparent;border-radius:0}
+  nav button.on{border-bottom-color:var(--accent)}
+  nav button svg{width:18px;height:18px}
+  .toast{bottom:28px}
+  .top{padding-top:26px}
+  .top h1{font-size:22px}
+}
+
+/* --- ab 1020 px: Zwei-Spalten-Layouts --- */
+@media (min-width:1020px){
+  .wrap{max-width:1100px}
+  main section.active{padding-top:20px}
+  /* Scanner: Filter links (sticky), Tickets rechts */
+  #sec-scanner.active{display:grid;grid-template-columns:350px minmax(0,1fr);
+    gap:30px;align-items:start}
+  .scan-left{position:sticky;top:72px}
+  .scan-left .sect:first-child{margin-top:0}
+  .scan-right .sect{margin-top:0}
+  /* Cockpit: Analyse links, Chain rechts */
+  #cockpit{display:grid;grid-template-columns:370px minmax(0,1fr);gap:30px;align-items:start}
+  .searchrow{max-width:420px}
+  #sec-markt .tiles{grid-template-columns:repeat(3,1fr)}
+  table{min-width:0}
+}
+.tile .v{white-space:nowrap}
+.tile .s{white-space:nowrap}
+.rowc .pl b,.rowc .pl small,.met b,.pivrow b,.grid2 b{white-space:nowrap}
+@media (min-width:1560px){
+  #results{columns:3}
+}
+</style>
+</head>
+<body>
+<div class="wrap top">
+  <h1>CapTrader Scanner<span class="demo">Demo</span></h1>
+  <p>Cash-Secured Puts finden, prüfen, protokollieren – gleiche Formeln wie die Streamlit-App.</p>
+</div>
+
+<nav><div class="wrap">
+  <button data-t="markt" class="on"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Markt</button>
+  <button data-t="scanner"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Scanner</button>
+  <button data-t="depot"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>Depot</button>
+  <button data-t="cockpit"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 13l3.5-3.5M12 3v2"/></svg>Cockpit</button>
+  <button data-t="journal"><svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 8h6M9 12h6"/></svg>Journal</button>
+</div></nav>
+
+<main class="wrap">
+
+<!-- ================= MARKT ================= -->
+<section id="sec-markt" class="active">
+  <div class="sect">Marktlage</div>
+  <div class="panel status" id="regimeCard">
+    <span class="dot"></span><div><b></b><p></p></div>
+  </div>
+  <div class="tiles" id="tiles"></div>
+
+  <div class="sect">Demo-Szenario durchspielen</div>
+  <div class="seg" id="scnSeg">
+    <button data-scn="normal" class="on">Normal</button>
+    <button data-scn="hot">Überhitzt</button>
+    <button data-scn="alarm">Alarm</button>
+  </div>
+  <p class="hint">Das Szenario stellt die Demo-Marktdaten um. Ist die Regime-Automatik aktiv
+  (Profi-Filter), verschärft ein schwieriger Markt automatisch Sicherheitspuffer und
+  Sicherheitsfaktor im Scanner.</p>
+</section>
+
+<!-- ================= SCANNER ================= -->
+<section id="sec-scanner">
+<div class="scan-left">
+  <div class="sect">Profil wählen</div>
+  <div class="seg" id="presetSeg">
+    <button data-preset="kons">Konservativ</button>
+    <button data-preset="ausg" class="on">Ausgewogen</button>
+    <button data-preset="off">Offensiv</button>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <div class="frow">
+      <div class="l1"><label for="s_puffer">Sicherheitspuffer</label><span class="val num" id="o_puffer">12 %</span></div>
+      <div class="sub">Mindestabstand des Strikes unter dem aktuellen Kurs.</div>
+      <input type="range" id="s_puffer" min="3" max="30" step="1" value="12">
+    </div>
+    <div class="frow">
+      <div class="l1"><label for="s_assign">Max. Andienungs-Wahrscheinlichkeit</label><span class="val num" id="o_assign">30 %</span></div>
+      <div class="sub">Wie wahrscheinlich darf es maximal sein, die Aktie geliefert zu bekommen? (Options-Delta)</div>
+      <input type="range" id="s_assign" min="5" max="50" step="5" value="30">
+    </div>
+    <div class="frow">
+      <div class="l1"><label for="s_yield">Mindest-Rendite p.a.</label><span class="val num" id="o_yield">5 %</span></div>
+      <div class="sub">Prämie geteilt durch hinterlegtes Kapital, aufs Jahr hochgerechnet.</div>
+      <input type="range" id="s_yield" min="0" max="60" step="1" value="5">
+    </div>
+    <div class="frow">
+      <div class="l1"><label>Laufzeit</label>
+        <span class="pair"><input type="number" id="s_dtemin" value="15" min="5" max="90" inputmode="numeric">
+        <span>–</span><input type="number" id="s_dtemax" value="45" min="10" max="120" inputmode="numeric">
+        <span>Tage</span></span></div>
+    </div>
+  </div>
+
+  <details class="pro">
+    <summary>Profi-Filter &amp; Kapital</summary>
+    <div class="inner">
+      <div class="frow">
+        <div class="l1"><label for="s_em">Sicherheitsfaktor</label><span class="val num" id="o_em">1,00×</span></div>
+        <div class="sub">Puffer geteilt durch erwartete Kursschwankung bis Verfall. Über 1× = Strike liegt außerhalb.</div>
+        <input type="range" id="s_em" min="0" max="3" step="0.25" value="1">
+      </div>
+      <div class="frow">
+        <div class="l1"><label for="s_vrp">Mindest-Volatilitätsprämie</label><span class="val num" id="o_vrp">aus</span></div>
+        <div class="sub">Implizite ÷ realisierte Volatilität. Über 1,2 = Optionen vergleichsweise teuer bezahlt.</div>
+        <input type="range" id="s_vrp" min="0" max="2" step="0.1" value="0">
+      </div>
+      <div class="frow">
+        <div class="l1"><label for="s_oi">Mindest-Open-Interest</label>
+          <input type="number" id="s_oi" value="50" min="0" step="10" inputmode="numeric"></div>
+        <div class="sub">Offene Kontrakte – schützt vor illiquiden Optionen.</div>
+      </div>
+      <div class="frow">
+        <div class="l1"><label for="s_spread">Max. Geld-Brief-Spanne</label><span class="val num" id="o_spread">15 %</span></div>
+        <input type="range" id="s_spread" min="2" max="60" step="1" value="15">
+      </div>
+      <div class="frow"><div class="l1"><label for="c_trend">Nur Aufwärtstrend (über SMA&nbsp;200)</label>
+        <input type="checkbox" class="switch" id="c_trend"></div></div>
+      <div class="frow"><div class="l1"><label for="c_earn">Earnings vor Verfall ausschließen</label>
+        <input type="checkbox" class="switch" id="c_earn" checked></div></div>
+      <div class="frow"><div class="l1"><label for="c_regime">Markt-Regime automatisch einrechnen</label>
+        <input type="checkbox" class="switch" id="c_regime" checked></div></div>
+      <div class="frow">
+        <div class="l1"><label for="s_cap">Kapital</label>
+          <span class="pair"><input type="number" id="s_cap" value="50000" min="1000" step="1000" inputmode="numeric"><span>$</span></span></div>
+      </div>
+      <div class="frow">
+        <div class="l1"><label for="s_pos">Max. je Position</label><span class="val num" id="o_pos">20 %</span></div>
+        <input type="range" id="s_pos" min="5" max="100" step="5" value="20">
+      </div>
+    </div>
+  </details>
+
+  <button class="btn" id="scanBtn">40 Werte scannen</button>
+  <p class="hint" id="ctxLine"></p>
+</div>
+<div class="scan-right">
+  <div id="resHead"></div>
+  <div id="secWarn"></div>
+  <div id="results">
+    <div class="empty"><b>Noch kein Scan</b>Profil wählen und oben auf „Scannen“ tippen.
+    Jedes Ergebnis kommt als Trade-Ticket mit Sicherheits-Leiste.</div>
+  </div>
+  <div id="skipBox"></div>
+</div>
+</section>
+
+<!-- ================= DEPOT ================= -->
+<section id="sec-depot">
+  <div class="tiles" id="dTotals" style="grid-template-columns:1fr 1fr"></div>
+  <div class="sect">Positionen &amp; Signale</div>
+  <div id="dList"></div>
+  <p class="hint">Signale: <b>Repair-Put</b> bei überverkauftem RSI oder Kurs an der S2-Unterstützung,
+  <b>Covered Call</b> nahe R2-Widerstand bei festem RSI. „Bearbeiten“ ändert Stück &amp; Einstand –
+  die Streamlit-App speichert das dauerhaft in depot.json.</p>
+</section>
+
+<!-- ================= COCKPIT ================= -->
+<section id="sec-cockpit">
+  <div class="sect">Einzelwert prüfen</div>
+  <div class="searchrow">
+    <input id="ckSym" list="symList" value="MU" autocapitalize="characters" autocomplete="off">
+    <datalist id="symList"></datalist>
+    <button class="btn" id="ckBtn">Prüfen</button>
+  </div>
+  <div id="cockpit"></div>
+</section>
+
+<!-- ================= JOURNAL ================= -->
+<section id="sec-journal">
+  <div class="jstats" id="jStats"></div>
+  <div id="jList"></div>
+  <p class="hint">Status pflegen („Geschlossen“ / „Angedient“) und das Ergebnis in $ eintragen –
+  Trefferquote und realisierte Summe rechnen sofort mit. Diese Demo hält alles im Speicher;
+  die Streamlit-App schreibt trade_journal.csv.</p>
+</section>
+
+<footer>
+  Modellwerte (Black-Scholes, RSI, Pivots, Expected Move) auf synthetischen Demo-Daten –
+  identischer Rechenkern wie app.py. Keine Anlageberatung. Für Live-Kurse:
+  <b>streamlit run app.py</b> auf dem Rechner. Rendite p.a. = Prämie ÷ Strike, annualisiert.
+</footer>
+</main>
+
+<div class="toast" id="toast"></div>
+<script>
+/* =====================================================================
+   Rechen-Kern: 1:1-Port aus app.py (Demo-Modus) – unverändert & getestet
+   ===================================================================== */
+const RISK_FREE = 0.04;
+
+function hash32(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function rng(sym,salt){return mulberry32(hash32(sym+"|"+salt));}
+function gauss(r){let u=0,v=0;while(u===0)u=r();while(v===0)v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+
+function erf(x){const s=x<0?-1:1;x=Math.abs(x);
+  const a1=0.254829592,a2=-0.284496736,a3=1.421413741,a4=-1.453152027,a5=1.061405429,p=0.3275911;
+  const t=1/(1+p*x);
+  const y=1-((((a5*t+a4)*t+a3)*t+a2)*t+a1)*t*Math.exp(-x*x);
+  return s*y;}
+function normCdf(x){return 0.5*(1+erf(x/Math.SQRT2));}
+
+function bsmD1(S,K,T,sig,r){return (Math.log(S/K)+(r+0.5*sig*sig)*T)/(sig*Math.sqrt(T));}
+function bsmDelta(S,K,T,sig,type){
+  if(T<=0||sig<=0||S<=0||K<=0)return 0;
+  const d1=bsmD1(S,K,T,sig,RISK_FREE);
+  return type==="call"?normCdf(d1):normCdf(d1)-1;}
+function bsmPrice(S,K,T,sig,type){
+  if(S<=0||K<=0)return 0;
+  if(T<=0||sig<=0)return Math.max(0,type==="put"?K-S:S-K);
+  const d1=bsmD1(S,K,T,sig,RISK_FREE),d2=d1-sig*Math.sqrt(T);
+  if(type==="put")return K*Math.exp(-RISK_FREE*T)*normCdf(-d2)-S*normCdf(-d1);
+  return S*normCdf(d1)-K*Math.exp(-RISK_FREE*T)*normCdf(d2);}
+
+function rsiWilder(closes,w=14){
+  if(closes.length<w+1)return 50;
+  let g=0,l=0;
+  for(let i=1;i<=w;i++){const d=closes[i]-closes[i-1];if(d>0)g+=d;else l-=d;}
+  g/=w;l/=w;
+  for(let i=w+1;i<closes.length;i++){
+    const d=closes[i]-closes[i-1];
+    g=(g*(w-1)+Math.max(d,0))/w;
+    l=(l*(w-1)+Math.max(-d,0))/w;}
+  if(l===0)return g>0?100:50;
+  const rs=g/l;return 100-100/(1+rs);}
+
+function realizedVol(closes,days=30){
+  const n=Math.min(days,closes.length-1);
+  if(n<10)return null;
+  const r=[];for(let i=closes.length-n;i<closes.length;i++)r.push(Math.log(closes[i]/closes[i-1]));
+  const m=r.reduce((a,b)=>a+b,0)/r.length;
+  const v=Math.sqrt(r.reduce((a,b)=>a+(b-m)*(b-m),0)/(r.length-1));
+  return v*Math.sqrt(252);}
+
+/* ---------------- Demo-Datengenerator ---------------- */
+const SECTORS=["Technology","Healthcare","Financials","Energy","Consumer","Industrials","Communication"];
+const FAST_LIST=["NVDA","TSLA","PLTR","AMD","SMCI","ARM","MARA","COIN","MSTR","AI","SNOW","U","PATH","AFRM",
+ "RIVN","SHOP","SQ","PYPL","NET","CRWD","AAPL","MSFT","GOOGL","AMZN","META","AVGO","VRTX","COST","NFLX",
+ "ADBE","LIN","V","MA","UNH","JPM","GS","CAT","DE","LRCX","ASML"];
+const HEAD_BULL=["Company beats earnings estimates, raises full-year guidance",
+ "Analysts upgrade stock on strong demand and record margins",
+ "Shares rally as growth accelerates in core segment"];
+const HEAD_BEAR=["Company warns on weak demand, shares drop after downgrade",
+ "Quarterly results miss estimates amid margin decline",
+ "Stock falls as lawsuit risk weighs on outlook"];
+
+const _snapCache={};
+function history(sym){
+  const r=rng(sym,1);
+  const n=505, base=25+(hash32(sym+"|3")%420);
+  const drift=0.0006+gauss(r)*0.0004, vol=0.014+r()*0.024;
+  const closes=[]; let x=0;
+  for(let i=0;i<n;i++){x+=drift+gauss(r)*vol; closes.push(base*Math.exp(x));}
+  // Endkurs in realistischen Bereich normieren (Pfadform bleibt erhalten)
+  const k=(base*(0.8+r()*0.8))/closes[n-1];
+  for(let i=0;i<n;i++)closes[i]*=k;
+  const highs=[],lows=[];
+  for(let i=0;i<n;i++){const s=0.004+r()*0.016; highs.push(closes[i]*(1+s)); lows.push(closes[i]*(1-s));}
+  return {closes,highs,lows};
+}
+function baseIV(sym){return 0.22+(hash32(sym+"|9")%55)/100;}
+
+function nextFridays(){
+  const out=[],today=new Date();
+  const d0=new Date(today); d0.setDate(d0.getDate()+((5-d0.getDay()+7)%7||7));
+  for(let w=0;w<11;w++){
+    const d=new Date(d0); d.setDate(d.getDate()+7*w);
+    const dte=Math.round((d-today)/864e5);
+    if(dte>=5&&dte<=75)out.push({date:d,dte});}
+  return out;}
+function fmtDate(d){return d.toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit",year:"2-digit"});}
+
+function chain(sym,price,dte,kind){
+  const T=dte/365, bIV=baseIV(sym), r=rng(sym,4+dte);
+  const step=Math.max(0.5,Math.round(price*0.025*10)/10);
+  const rows=[];
+  for(let K=price*0.70;K<=price*1.16;K+=step){
+    const Kr=Math.round(K*100)/100, m=(price-Kr)/price;
+    const iv=bIV*(1+0.35*Math.max(0,m))+0.04*Math.abs(m);
+    const theo=bsmPrice(price,Kr,T,iv,kind);
+    const half=Math.max(0.01,theo*(0.02+r()*0.05));
+    const liq=Math.exp(-6*Math.abs(m));
+    rows.push({strike:Kr, bid:Math.max(0,+(theo-half).toFixed(2)), ask:+(theo+half).toFixed(2),
+      iv, oi:Math.floor(r()*2500*liq), vol:Math.floor(r()*900*liq)});}
+  return rows;}
+
+function info(sym){
+  const r=rng(sym,5), price=snapshot(sym).price;
+  const o={price, target:price*(0.85+r()*0.60), revGrowth:-0.05+r()*0.60,
+    sector:SECTORS[hash32(sym+"|6")%SECTORS.length], mcapB:3+r()*797};
+  if(r()<0.4){const d=new Date();d.setDate(d.getDate()+3+Math.floor(r()*37));o.exDiv=d;}
+  return o;}
+function earningsDate(sym){
+  const r=rng(sym,7);
+  if(r()<0.65){const d=new Date();d.setDate(d.getDate()+4+Math.floor(r()*41));return d;}
+  return null;}
+function newsFor(sym){
+  const r=rng(sym,8), bull=r()<0.55;
+  const a=bull?HEAD_BULL:HEAD_BEAR, b=bull?HEAD_BEAR:HEAD_BULL;
+  return [a[Math.floor(r()*3)],b[Math.floor(r()*3)],a[Math.floor(r()*3)]];}
+
+function pivots(h){
+  const n=h.closes.length;
+  const H=h.highs[n-1],L=h.lows[n-1],C=h.closes[n-1];
+  const P=(H+L+C)/3;
+  const wH=Math.max(...h.highs.slice(n-6,n-1)),wL=Math.min(...h.lows.slice(n-6,n-1)),wC=h.closes[n-2];
+  const PW=(wH+wL+wC)/3;
+  return {P,S1:2*P-H,S2:P-(H-L),R1:2*P-L,R2:P+(H-L),WS2:PW-(wH-wL),WR2:PW+(wH-wL)};}
+
+function snapshot(sym){
+  if(_snapCache[sym])return _snapCache[sym];
+  const h=history(sym), c=h.closes, n=c.length;
+  const price=c[n-1];
+  const sma200=c.slice(n-200).reduce((a,b)=>a+b,0)/200;
+  const s={sym, price, hist:h, rsi:rsiWilder(c), sma200, uptrend:price>sma200,
+    rv30:realizedVol(c), piv:pivots(h), earn:earningsDate(sym), expiries:nextFridays()};
+  _snapCache[sym]=s; return s;}
+
+/* ---------------- Sentiment & Scoring ---------------- */
+const BULL=new Set("beat beats growth profit profits upgrade upgraded surge surges record strong demand rally buy outperform raises raised bullish gain gains jump jumps soar soars optimism expands wins".split(" "));
+const BEAR=new Set("miss misses downgrade downgraded decline declines warning warns lawsuit risk risks fall falls drop drops plunge plunges selloff sell-off cut cuts bearish weak fear fears slump tumble tumbles probe recall".split(" "));
+function sentiment(texts){
+  if(!texts||!texts.length)return{status:"Neutral",icon:"·",bull:0,bear:0};
+  const toks=texts.slice(0,8).join(" ").toLowerCase().match(/[a-z][a-z\-]+/g)||[];
+  let b=0,r=0;for(const t of toks){if(BULL.has(t))b++;if(BEAR.has(t))r++;}
+  const sc=Math.min(0.9,Math.max(0.1,0.5+0.05*(b-r)));
+  return{status:sc>0.58?"Bullish":sc<0.42?"Bearish":"Neutral",
+         icon:sc>0.58?"▲":sc<0.42?"▼":"·",bull:b,bear:r};}
+
+function analyst(i){
+  const upside=i.target&&i.price?((i.target/i.price)-1)*100:0;
+  const g=i.revGrowth*100;
+  if(g>40)return{txt:`Hyper-Growth: +${g.toFixed(0)} % Umsatzwachstum`,col:"#7C3AED",key:"HYPER"};
+  if(upside>15&&g>5)return{txt:`Stark: Kursziel +${upside.toFixed(0)} %, Wachstum ${g.toFixed(1)} %`,col:"#0E9F6E",key:"Stark"};
+  if(upside>25)return{txt:`Quality-Dip: Kursziel +${upside.toFixed(0)} %`,col:"#2E5BFF",key:"Quality"};
+  if(upside<0||g<-2)return{txt:`Warnung: Kursziel ${upside.toFixed(1)} %, Wachstum ${g.toFixed(1)} %`,col:"#C97706",key:"Warnung"};
+  return{txt:`Neutral: Kursziel +${upside.toFixed(0)} %`,col:"#5E6E7F",key:"Neutral"};}
+
+function starsFrom(aTxt,rsi,uptrend,vrp){
+  let s=aTxt.includes("Hyper")?3:aTxt.includes("Stark")||aTxt.includes("Quality")?2:aTxt.includes("Neutral")?1:0;
+  if(rsi!=null&&rsi<35)s+=0.5;
+  if(uptrend)s+=0.5;
+  if(vrp!=null&&vrp>=1.2)s+=0.5;
+  return Math.min(s,4);}
+
+function positionSize(cap,posPct,strike){
+  const c=Math.floor(cap*posPct/100/(strike*100));
+  return{contracts:c,capUsed:c*strike*100};}
+
+function atmIV(rows,price){
+  let best=null,bd=1e9;
+  for(const o of rows){const d=Math.abs(o.strike-price);if(d<bd){bd=d;best=o;}}
+  return best&&best.iv>0.01&&best.iv<4?best.iv:null;}
+
+/* ---------------- Markt-Regime ---------------- */
+const SCENARIOS={
+  normal:{ndx:21840,dist:0.8,rsiN:57,vix:17.4,fg:61,cfg:55,btc:104250},
+  hot:{ndx:23120,dist:3.1,rsiN:76,vix:18.9,fg:84,cfg:78,btc:118400},
+  alarm:{ndx:20180,dist:-2.8,rsiN:41,vix:28.5,fg:22,cfg:18,btc:87900}};
+function classifyRegime(m){
+  if(m.dist<-2||m.vix>25)return{key:"alarm",col:"#E5484D",title:"Markt-Alarm",
+    hint:"Nasdaq-Schwäche oder hohe Volatilität. Defensiv agieren.",pAdd:3.0,emFloor:1.25};
+  if(m.rsiN>72||m.fg>80)return{key:"hot",col:"#C97706",title:"Überhitzt",
+    hint:"Korrekturgefahr – keine neuen Puts mit engem Puffer.",pAdd:1.5,emFloor:1.10};
+  return{key:"ok",col:"#0E9F6E",title:"Trendstark",
+    hint:"Marktumfeld konstruktiv. Puts bei Rücksetzern möglich.",pAdd:0,emFloor:0};}
+
+/* ---------------- Scanner-Bewertung ---------------- */
+function evaluateSymbol(sym,p){
+  const snap=snapshot(sym);
+  if(p.onlyUptrend&&!snap.uptrend)return{skip:"kein Aufwärtstrend"};
+  const exps=snap.expiries.filter(e=>e.dte>=p.dteMin&&e.dte<=p.dteMax).slice(0,3);
+  if(!exps.length)return{skip:"kein Verfall im Laufzeit-Fenster"};
+  const earn=snap.earn;
+  let best=null;
+  for(const e of exps){
+    if(p.exclEarn&&earn&&earn<=e.date)continue;
+    const rows=chain(sym,snap.price,e.dte,"put");
+    const ivA=atmIV(rows,snap.price), T=e.dte/365;
+    const emPct=ivA?ivA*Math.sqrt(T)*100:null;
+    const vrp=(ivA&&snap.rv30)?ivA/snap.rv30:null;
+    if(p.minVrp>0&&vrp!=null&&vrp<p.minVrp)continue;
+    const target=snap.price*(1-p.puffer/100);
+    const cand=rows.filter(o=>o.strike<=target).sort((a,b)=>b.strike-a.strike).slice(0,6);
+    for(const o of cand){
+      if(!(o.bid>0&&o.ask>0))continue;
+      const mid=(o.bid+o.ask)/2, spread=(o.ask-o.bid)/mid*100;
+      if(spread>p.maxSpread)continue;
+      if(o.oi<p.minOI)continue;
+      let iv=o.iv;if(!(iv>0.01&&iv<4))iv=ivA||0;if(iv<=0)continue;
+      const delta=Math.abs(bsmDelta(snap.price,o.strike,T,iv,"put"));
+      if(delta>p.maxDelta)continue;
+      const prem=o.bid*0.7+o.ask*0.3;
+      const yPa=prem/o.strike*(365/Math.max(1,e.dte))*100;
+      if(yPa<p.minYield)continue;
+      const puffer=(snap.price-o.strike)/snap.price*100;
+      const emSafe=emPct?puffer/emPct:0;
+      if(emPct&&emSafe<p.minEM)continue;
+      const row={expiry:e.date,dte:e.dte,strike:o.strike,prem,yPa,puffer,delta,
+        pop:(1-delta)*100,iv,emPct:emPct||0,emSafe,oi:o.oi,spread,vrp,be:o.strike-prem};
+      if(!best||row.yPa>best.yPa)best=row;
+      break;}}
+  if(!best)return{skip:"kein Strike erfüllt die Filter"};
+  const i=info(sym), a=analyst(i);
+  const sVal=starsFrom(a.txt,snap.rsi,snap.uptrend,best.vrp);
+  const {contracts,capUsed}=positionSize(p.capital,p.maxPosPct,best.strike);
+  const earnRisk=!!(earn&&earn<=best.expiry);
+  return{res:{sym,price:snap.price,rsi:snap.rsi,uptrend:snap.uptrend,sector:i.sector,
+    mcapB:i.mcapB,stars:sVal,aTxt:a.txt,aCol:a.col,earn,earnRisk,contracts,capUsed,...best}};}
+
+/* =====================================================================
+   UI-Verdrahtung
+   ===================================================================== */
+const $=id=>document.getElementById(id);
+const F=(x,d=0)=>x.toLocaleString("de-DE",{minimumFractionDigits:d,maximumFractionDigits:d});
+const PCT=(x,d=1)=>F(x,d)+"\u00a0%";
+let journal=[], lastResults=[], scenario="normal", ckMode="put", ckExpIdx=0;
+
+function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show");
+  clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),1800);}
+
+/* ---- Navigation & Segmente (delegiert) ---- */
+document.addEventListener("click",e=>{
+  const nav=e.target.closest("nav [data-t]");
+  if(nav){document.querySelectorAll("nav [data-t]").forEach(b=>b.classList.toggle("on",b===nav));
+    document.querySelectorAll("main section").forEach(s=>s.classList.toggle("active",s.id==="sec-"+nav.dataset.t));
+    window.scrollTo(0,0);return;}
+  const scn=e.target.closest("#scnSeg [data-scn]");
+  if(scn){scenario=scn.dataset.scn;
+    document.querySelectorAll("#scnSeg button").forEach(b=>b.classList.toggle("on",b===scn));
+    renderMarket();updateCtx();return;}
+  const pre=e.target.closest("#presetSeg [data-preset]");
+  if(pre){applyPreset(pre.dataset.preset);return;}
+  const md=e.target.closest("[data-mode]");
+  if(md){ckMode=md.dataset.mode;renderCockpit();return;}
+  const act=e.target.closest("[data-act]");
+  if(!act)return;
+  const i=+act.dataset.i;
+  if(act.dataset.act==="journal")addJournal(i);
+  else if(act.dataset.act==="toggle"){
+    const x=act.closest(".ticket").querySelector(".xtra");
+    x.hidden=!x.hidden;act.textContent=x.hidden?"Details anzeigen":"Details ausblenden";}
+  else if(act.dataset.act==="dopen"){depot[i]._open=!depot[i]._open;renderDepot();}
+  else if(act.dataset.act==="dedit"){depot[i]._edit=!depot[i]._edit;depot[i]._open=true;renderDepot();}
+});
+document.addEventListener("change",e=>{
+  const t=e.target;
+  if(t.dataset.jf){journal[+t.dataset.i][t.dataset.jf]=t.dataset.jf==="erg"?+t.value:t.value;renderJournal();}
+  else if(t.dataset.df){depot[+t.dataset.i][t.dataset.df]=+t.value;renderDepot();}
+  else if(t.id==="ckExp"){ckExpIdx=+t.value;renderCockpit();}
+});
+
+/* ---- Presets & Filter ---- */
+const PRESETS={
+  kons:{s_puffer:15,s_assign:20,s_yield:4,s_dtemin:25,s_dtemax:45,s_em:1.25,s_vrp:0,s_oi:100,s_spread:12},
+  ausg:{s_puffer:12,s_assign:30,s_yield:5,s_dtemin:15,s_dtemax:45,s_em:1.0,s_vrp:0,s_oi:50,s_spread:15},
+  off:{s_puffer:8,s_assign:40,s_yield:10,s_dtemin:10,s_dtemax:40,s_em:0.75,s_vrp:0,s_oi:25,s_spread:25}};
+function applyPreset(k){
+  for(const[id,v]of Object.entries(PRESETS[k]))$(id).value=v;
+  document.querySelectorAll("#presetSeg button").forEach(b=>b.classList.toggle("on",b.dataset.preset===k));
+  syncOutputs();updateCtx();}
+function markCustom(){document.querySelectorAll("#presetSeg button").forEach(b=>b.classList.remove("on"));}
+function syncOutputs(){
+  $("o_puffer").textContent=PCT(+$("s_puffer").value,0);
+  $("o_assign").textContent=PCT(+$("s_assign").value,0);
+  $("o_yield").textContent=PCT(+$("s_yield").value,0);
+  $("o_em").textContent=F(+$("s_em").value,2)+"×";
+  const v=+$("s_vrp").value;$("o_vrp").textContent=v===0?"aus":F(v,1);
+  $("o_spread").textContent=PCT(+$("s_spread").value,0);
+  $("o_pos").textContent=PCT(+$("s_pos").value,0);}
+["s_puffer","s_assign","s_yield","s_em","s_vrp","s_spread","s_pos"].forEach(id=>{
+  $(id).addEventListener("input",()=>{syncOutputs();markCustom();updateCtx();});});
+["s_dtemin","s_dtemax","s_oi","s_cap"].forEach(id=>{
+  $(id).addEventListener("change",()=>{markCustom();updateCtx();});});
+$("c_regime").addEventListener("change",updateCtx);
+
+function effective(){
+  const R=classifyRegime(SCENARIOS[scenario]);
+  const base=+$("s_puffer").value, baseEM=+$("s_em").value;
+  const on=$("c_regime").checked&&R.key!=="ok";
+  return{R,puffer:on?base+R.pAdd:base,minEM:on?Math.max(baseEM,R.emFloor):baseEM,adjusted:on};}
+function updateCtx(){
+  const e=effective(), cap=+$("s_cap").value, pos=+$("s_pos").value;
+  let t=`Kapital ${F(cap)} $ · max. ${F(pos,0)} % je Position.`;
+  if(e.adjusted)t=`Marktregime „${e.R.title}“: Puffer → ${F(e.puffer,1)} %, Sicherheitsfaktor ≥ ${F(e.minEM,2)}× (automatisch). `+t;
+  else if($("c_regime").checked)t=`Marktregime „${e.R.title}“ – keine Verschärfung nötig. `+t;
+  $("ctxLine").textContent=t;}
+
+/* ---- Markt ---- */
+function tile(l,v,s,c){return `<div class="tile"><small>${l}</small>
+  <div class="v num">${v}</div><div class="s" style="color:${c}">${s}</div></div>`;}
+function renderMarket(){
+  const m=SCENARIOS[scenario],R=classifyRegime(m);
+  const rc=$("regimeCard");
+  rc.style.borderLeftColor=R.col;
+  rc.querySelector(".dot").style.background=R.col;
+  rc.querySelector("b").textContent=R.title;
+  rc.querySelector("p").textContent=R.hint;
+  const fgC=m.fg<=45?"var(--neg)":m.fg<=55?"var(--warn)":"var(--pos)";
+  const fgL=m.fg<=45?"Angst":m.fg<=55?"Neutral":"Gier";
+  $("tiles").innerHTML=
+    tile("Nasdaq 100",F(m.ndx),`${m.dist>0?"+":""}${F(m.dist,1)} % vs. SMA 20`,m.dist>=0?"var(--pos)":"var(--neg)")+
+    tile("Fear & Greed",m.fg,fgL,fgC)+
+    tile("VIX",F(m.vix,2),m.vix>22?"erhöht":"normal",m.vix>22?"var(--neg)":"var(--pos)")+
+    tile("Bitcoin",F(m.btc)+" $","Krypto-Stimmung "+m.cfg,"var(--mut)")+
+    tile("Nasdaq-RSI",Math.round(m.rsiN),m.rsiN>70?"heiß":"neutral",m.rsiN>70?"var(--neg)":"var(--pos)")+
+    tile("Regime-Effekt",R.pAdd>0?`+${F(R.pAdd,1)} pp`:"–",R.pAdd>0?"Puffer-Zuschlag":"kein Zuschlag",R.pAdd>0?R.col:"var(--mut)");}
+
+/* ---- Sicherheits-Leiste (Signature) ---- */
+function band(price,strike,emPct){
+  if(!emPct)return "";
+  const lowEM=price*(1-emPct/100);
+  const lo=Math.min(strike,lowEM), pad=(price-lo)*0.07+price*0.002;
+  const a=lo-pad, b=price+pad, X=v=>Math.min(100,Math.max(0,(v-a)/(b-a)*100));
+  const xs=X(strike),xe=X(lowEM),xp=X(price);
+  const safe=strike<=lowEM;
+  const seg=safe
+    ?`<span class="zone z-safe" style="left:${xs}%;width:${(xe-xs).toFixed(2)}%"></span>`
+    :`<span class="zone z-risk" style="left:${xe}%;width:${(xs-xe).toFixed(2)}%"></span>`;
+  return `<div class="band">
+    <div class="track">
+      <span class="zone z-em" style="left:${xe}%;width:${(xp-xe).toFixed(2)}%"></span>${seg}
+      <span class="mk" style="left:calc(${xs}% - 1.5px)"></span>
+      <span class="mk price" style="left:calc(${xp}% - 5px)"></span>
+    </div>
+    <div class="lab"><span>Strike <b class="num">${F(strike,strike<50?2:0)}&nbsp;$</b></span>
+      <span class="mid">erwartete Schwankung</span>
+      <span>Kurs <b class="num">${F(price,price<50?2:0)}&nbsp;$</b></span></div></div>`;}
+
+function dots(s){const f=Math.max(0,Math.min(4,Math.floor(s)));
+  return `<span class="stars" title="Qualität ${F(s,1)} von 4">${"★".repeat(f)}<i>${"★".repeat(4-f)}</i></span>`;}
+
+/* ---- Scanner ---- */
+$("scanBtn").addEventListener("click",()=>{
+  const e=effective();
+  const p={puffer:e.puffer,minYield:+$("s_yield").value,
+    dteMin:+$("s_dtemin").value,dteMax:Math.max(+$("s_dtemin").value+1,+$("s_dtemax").value),
+    maxDelta:+$("s_assign").value/100,minOI:+$("s_oi").value,maxSpread:+$("s_spread").value,
+    minEM:e.minEM,minVrp:+$("s_vrp").value,onlyUptrend:$("c_trend").checked,
+    exclEarn:$("c_earn").checked,capital:+$("s_cap").value,maxPosPct:+$("s_pos").value};
+  const hits=[],skips={};
+  for(const s of FAST_LIST){const r=evaluateSymbol(s,p);
+    if(r.res)hits.push(r.res);else skips[r.skip]=(skips[r.skip]||0)+1;}
+  hits.sort((a,b)=>(b.stars-a.stars)||(b.emSafe-a.emSafe)||(b.yPa-a.yPa));
+  lastResults=hits;
+  renderResults(hits,skips,p);
+  toast(hits.length?`${hits.length} Setups gefunden`:"Keine Treffer – Filter lockern");});
+
+function renderResults(hits,skips,p){
+  const skTxt=Object.entries(skips).map(([k,v])=>`<li>${v}× ${k}</li>`).join("");
+  $("skipBox").innerHTML=Object.keys(skips).length
+    ?`<details class="pro"><summary>Warum fehlen ${40-hits.length} Werte?</summary>
+       <div class="inner"><ul class="hint" style="margin:8px 0;padding-left:18px">${skTxt}</ul></div></details>`:"";
+  if(!hits.length){
+    $("resHead").innerHTML="";
+    $("results").innerHTML=`<div class="empty"><b>Keine Treffer</b>
+      Puffer, Andienungs-Wahrscheinlichkeit oder Mindest-Rendite lockern – oder Laufzeit-Fenster erweitern.</div>`;
+    $("secWarn").innerHTML="";return;}
+  const avg=hits.reduce((a,h)=>a+h.yPa,0)/hits.length;
+  $("resHead").innerHTML=`<div class="sect" style="display:flex;justify-content:space-between">
+    <span>${hits.length} Setups · beste zuerst</span><span>Ø Rendite ${PCT(avg)}</span></div>`;
+  let warn="";
+  if(hits.length>=6){
+    const c={};hits.forEach(h=>c[h.sector]=(c[h.sector]||0)+1);
+    const top=Object.entries(c).sort((a,b)=>b[1]-a[1])[0];
+    if(top[1]/hits.length>0.4)warn=`<div class="panel status" style="border-left-color:var(--warn)">
+      <span class="dot" style="background:var(--warn)"></span>
+      <div><b>Klumpenrisiko</b><p>${top[1]} von ${hits.length} Setups stammen aus dem Sektor ${top[0]}.</p></div></div>`;}
+  $("secWarn").innerHTML=warn;
+  $("results").innerHTML=hits.slice(0,24).map((r,i)=>ticket(r,i)).join("");}
+
+function ticket(r,i){
+  const dt=fmtDate(r.expiry);
+  const sizeTxt=r.contracts>=1
+    ?`${r.contracts}&nbsp;Kontrakt${r.contracts>1?"e":""} · ${F(r.capUsed)}&nbsp;$ gebunden`
+    :`Kapital reicht nicht (ab ${F(r.strike*100)}&nbsp;$)`;
+  const aCls=r.delta<=0.20?"ok":r.delta<=0.30?"mid":"bad";
+  const sCls=r.emSafe>=1.5?"ok":r.emSafe>=1?"mid":"bad";
+  const rsiCls=r.rsi>=70?"neg":r.rsi<=35?"pos":"";
+  return `<article class="ticket">
+    <div class="head">
+      <div><span class="sym">${r.sym}<span class="k num">Put ${F(r.strike,r.strike<50?2:0)}&nbsp;$ · ${r.dte}&nbsp;T</span></span>
+        <span class="tchip ${r.uptrend?"pos":"dip"}">${r.uptrend?"Trend":"Dip"}</span>
+        <div class="sector">${r.sector} · ${F(r.mcapB,0)}&nbsp;Mrd.&nbsp;$ · Verfall ${dt}</div></div>
+      <div style="text-align:right">${dots(r.stars)}
+        ${r.earnRisk?`<div class="pill warn" style="margin-top:4px">Earnings ${r.earn?fmtDate(r.earn):""}</div>`:""}</div>
+    </div>
+    <div class="hero">
+      <div class="big num"><small>Rendite p.&nbsp;a.</small>${PCT(r.yPa)}</div>
+      <div class="side"><b class="num">≈ ${F(r.prem*100)}&nbsp;$ Prämie</b>
+        <span>je Kontrakt bis ${dt}</span></div>
+    </div>
+    ${band(r.price,r.strike,r.emPct)}
+    <div class="facts">
+      <div class="fact blue"><small>Puffer</small><b class="num">${PCT(r.puffer)}</b></div>
+      <div class="fact ${aCls}"><small>Andienung</small><b class="num">≈&nbsp;${PCT(r.delta*100,0)}</b></div>
+      <div class="fact ${sCls}"><small>Sicherheit</small><b class="num">${F(r.emSafe,1)}×</b></div>
+    </div>
+    <div class="meta"><span class="num">💰 ${sizeTxt}</span>
+      <span class="chip ${rsiCls} num" style="padding:3px 8px">RSI ${Math.round(r.rsi)}</span></div>
+    <div class="astrip" style="border-color:${r.aCol};background:${r.aCol}14;color:${r.aCol}">${r.aTxt}</div>
+    <div class="xtra" hidden>
+      <div><small>Breakeven</small><b class="num">${F(r.be,2)}&nbsp;$</b></div>
+      <div><small>Aktienkurs</small><b class="num">${F(r.price,2)}&nbsp;$</b></div>
+      <div><small>Volatilitätsprämie</small><b class="num">${r.vrp?F(r.vrp,2)+"× (IV/RV)":"–"}</b></div>
+      <div><small>Liquidität</small><b class="num">OI ${F(r.oi)} · Spanne ${PCT(r.spread,0)}</b></div>
+      <div><small>Trend</small><b class="num">${r.uptrend?"über":"unter"} SMA&nbsp;200</b></div>
+      <div><small>Erwartete Schwankung</small><b class="num">± ${PCT(r.emPct)}</b></div>
+    </div>
+    <div class="tfoot">
+      <button class="link" data-act="toggle">Details anzeigen</button>
+      <button class="ghost" data-act="journal" data-i="${i}">＋ In Journal</button>
+    </div>
+  </article>`;}
+
+/* ---- Journal ---- */
+function addJournal(i){
+  const r=lastResults[i];if(!r)return;
+  journal.push({datum:new Date(),sym:r.sym,strike:r.strike,verfall:r.expiry,dte:r.dte,
+    prem:r.prem,delta:r.delta,yPa:r.yPa,status:"Offen",erg:0});
+  renderJournal();
+  toast(`${r.sym} ${F(r.strike,0)} P im Journal`);}
+function renderJournal(){
+  const closed=journal.filter(j=>j.status==="Geschlossen"||j.status==="Angedient");
+  const wins=closed.filter(j=>j.erg>0);
+  const sum=closed.reduce((a,j)=>a+(+j.erg||0),0);
+  $("jStats").innerHTML=
+    `<div class="tile"><small>Einträge</small><div class="v num">${journal.length}</div></div>
+     <div class="tile"><small>Offen</small><div class="v num">${journal.filter(j=>j.status==="Offen").length}</div></div>
+     <div class="tile"><small>Treffer</small><div class="v num">${closed.length?F(wins.length/closed.length*100,0)+" %":"–"}</div></div>
+     <div class="tile"><small>Realisiert</small><div class="v num" style="color:${sum>=0?"var(--pos)":"var(--neg)"}">${sum>=0?"+":""}${F(sum)} $</div></div>`;
+  if(!journal.length){
+    $("jList").innerHTML=`<div class="empty"><b>Noch leer</b>
+      Im Scanner bei einem Ticket auf „＋ In Journal“ tippen.</div>`;return;}
+  $("jList").innerHTML=journal.map((j,i)=>`<div class="rowc">
+    <div class="r1"><div class="t">${j.sym} <span class="num">Put ${F(j.strike,0)} $ · bis ${fmtDate(j.verfall)}</span></div>
+      <div class="pl"><b class="num">${F(j.prem*100)} $</b><small class="num">Prämie · ${PCT(j.yPa)} p. a.</small></div></div>
+    <div class="editrow">
+      <select data-jf="status" data-i="${i}">
+        ${["Offen","Geschlossen","Angedient","Gerollt"].map(s=>`<option${s===j.status?" selected":""}>${s}</option>`).join("")}
+      </select>
+      <span style="margin-left:auto">Ergebnis</span>
+      <input class="jres num" type="number" step="10" inputmode="numeric" value="${j.erg}" data-jf="erg" data-i="${i}"><span>$</span>
+    </div></div>`).join("");}
+
+/* ---- Depot ---- */
+const depot=[["LRCX",100,210],["MU",100,390],["AFRM",100,76],["ELF",100,109],["ETSY",100,67],
+ ["GTLB",100,41],["GTM",100,17],["HIMS",100,36],["HOOD",100,120],["JKS",100,50],["NVO",100,97],
+ ["RBRK",100,70],["SE",100,170],["TTD",100,102]].map(([s,q,e])=>({sym:s,qty:q,entry:e,_open:false,_edit:false}));
+
+function renderDepot(){
+  let totV=0,totPL=0;
+  const rows=depot.map((d,i)=>{
+    const s=snapshot(d.sym),p=s.price;
+    const val=p*d.qty,pl=(p-d.entry)*d.qty,plPct=d.entry?(p-d.entry)/d.entry*100:0;
+    totV+=val;totPL+=pl;
+    const n=sentiment(newsFor(d.sym));
+    const st=dots(starsFrom(analyst(info(d.sym)).txt,s.rsi,s.uptrend,null));
+    const chips=[];
+    if(s.piv.WS2&&p<=s.piv.WS2*1.01)chips.push(`<span class="chip neg">Repair-Put: extrem günstig</span>`);
+    else if(s.rsi<35||p<=s.piv.S2*1.02)chips.push(`<span class="chip pos">Repair-Put: jetzt prüfen</span>`);
+    if(s.rsi>55&&p>=s.piv.R2*0.98)chips.push(`<span class="chip blue">Covered Call: jetzt prüfen</span>`);
+    if(!chips.length)chips.push(`<span class="chip">kein Signal</span>`);
+    chips.push(`<span class="chip">RSI ${Math.round(s.rsi)}</span>`);
+    chips.push(`<span class="chip">News ${n.icon} ${n.status}</span>`);
+    if(s.earn)chips.push(`<span class="chip warn">Earnings ${fmtDate(s.earn)}</span>`);
+    const xtra=d._open?`<div class="rowx">
+        ${d._edit?`<div class="editrow">Stück
+            <input type="number" min="0" value="${d.qty}" data-df="qty" data-i="${i}" inputmode="numeric">
+            Einstand <input type="number" step="0.5" value="${d.entry}" data-df="entry" data-i="${i}" inputmode="decimal"><span>$</span>
+            <button class="link" data-act="dedit" data-i="${i}" style="margin-left:auto">Fertig</button></div>`
+          :`<div style="display:flex;justify-content:space-between">
+             <span>Technische Marken (Pivot)</span>
+             <button class="link" data-act="dedit" data-i="${i}" style="padding:0">Bearbeiten</button></div>`}
+        <div class="grid2 num">
+          <span>S2 Woche<b>${F(s.piv.WS2,2)}</b></span><span>S2 Tag<b>${F(s.piv.S2,2)}</b></span>
+          <span>R2 Tag<b>${F(s.piv.R2,2)}</b></span><span>R2 Woche<b>${F(s.piv.WR2,2)}</b></span></div>
+        <div style="margin-top:7px">„${newsFor(d.sym)[0]}“</div>
+      </div>`:"";
+    return `<div class="rowc">
+      <div class="r1" data-act="dopen" data-i="${i}" style="cursor:pointer">
+        <div class="t">${d.sym} ${st}<span class="num">${d.qty} Stk · Einstand ${F(d.entry,2)}&nbsp;$</span></div>
+        <div class="pl"><b class="num" style="color:${pl>=0?"var(--pos)":"var(--neg)"}">${pl>=0?"+":""}${PCT(plPct)}</b>
+          <small class="num">${pl>=0?"+":""}${F(pl)} $ · Kurs ${F(p,2)} $</small></div></div>
+      <div class="chips">${chips.join("")}</div>${xtra}</div>`;}).join("");
+  $("dList").innerHTML=rows;
+  $("dTotals").innerHTML=
+    `<div class="tile"><small>Depotwert</small><div class="v num">${F(totV)} $</div></div>
+     <div class="tile"><small>Gewinn / Verlust</small>
+       <div class="v num" style="color:${totPL>=0?"var(--pos)":"var(--neg)"}">${totPL>=0?"+":""}${F(totPL)} $</div></div>`;}
+
+/* ---- Cockpit ---- */
+$("ckBtn").addEventListener("click",()=>{ckExpIdx=0;renderCockpit();});
+$("ckSym").addEventListener("keydown",e=>{if(e.key==="Enter"){ckExpIdx=0;renderCockpit();}});
+function renderCockpit(){
+  const sym=$("ckSym").value.trim().toUpperCase();
+  if(!sym){$("cockpit").innerHTML="";return;}
+  const s=snapshot(sym),inf=info(sym),a=analyst(inf);
+  const stars=starsFrom(a.txt,s.rsi,s.uptrend,null);
+  let stCol="var(--warn)",stTit="Abwarten",stTxt="Kein klares Setup – Kurs weder überverkauft noch am Unterstützungs-Level.";
+  if(s.rsi<25||s.rsi>75||a.key==="Warnung"){stCol="var(--neg)";stTit="Stopp";
+    stTxt=a.key==="Warnung"?"Analysten-Warnung aktiv – Finger weg von neuen Puts.":"RSI im Extrembereich – erst Beruhigung abwarten.";}
+  else if(s.price<=s.piv.WS2*1.01){stCol="var(--neg)";stTit="Extremer Rücksetzer";
+    stTxt="Kurs unter der Wochen-Unterstützung S2 – nur für erfahrene Repair-Strategien.";}
+  else if(s.rsi<35||s.price<=s.piv.S2*1.02){stCol="var(--pos)";stTit="Put-Gelegenheit";
+    stTxt="Überverkauft bzw. an der Tages-Unterstützung S2 – gute Basis für einen Cash-Secured Put.";}
+  else if(stars>=2.5&&s.uptrend&&s.rsi>=30&&s.rsi<=60){stCol="var(--pos)";stTit="Solides Umfeld";
+    stTxt="Qualität, Aufwärtstrend und neutraler RSI – Rücksetzer aktiv beobachten.";}
+  const n=sentiment(newsFor(sym));
+  const exps=s.expiries.filter(e=>e.dte>=5&&e.dte<=60);
+  const e=exps[Math.min(ckExpIdx,exps.length-1)];
+  let emRow="",exDiv="",tbl="";
+  if(e){
+    const rows=chain(sym,s.price,e.dte,ckMode),T=e.dte/365,ivA=atmIV(rows,s.price);
+    let lo=null,hi=null;
+    if(ivA){const em=s.price*ivA*Math.sqrt(T);lo=s.price-em;hi=s.price+em;
+      const vrp=s.rv30?ivA/s.rv30:null;
+      emRow=`<div class="mets" style="grid-template-columns:1fr 1fr">
+        <div class="met"><small>Erwartete Schwankung</small><b class="num">± ${F(em,2)} $</b>
+          <small style="text-transform:none;letter-spacing:0">bis ${fmtDate(e.date)} (${PCT(ivA*100,0)} IV)</small></div>
+        <div class="met"><small>Volatilitätsprämie</small>
+          <b class="num" style="color:${(vrp||0)>=1.2?"var(--pos)":"var(--mut)"}">${vrp?F(vrp,2)+"×":"–"}</b>
+          <small style="text-transform:none;letter-spacing:0">${(vrp||0)>=1.2?"Optionen gut bezahlt":"eher niedrig"}</small></div></div>`;}
+    if(ckMode==="call"&&inf.exDiv&&inf.exDiv>new Date()&&inf.exDiv<=e.date)
+      exDiv=`<div class="panel status" style="border-left-color:var(--warn)">
+        <span class="dot" style="background:var(--warn)"></span>
+        <div><b>Ex-Dividende ${fmtDate(inf.exDiv)}</b>
+        <p>Liegt vor dem Verfall – erhöhtes Risiko, dass der Call vorzeitig ausgeübt wird.</p></div></div>`;
+    const flt=rows.filter(o=>o.bid>0&&(ckMode==="put"?o.strike<s.price:o.strike>s.price));
+    flt.sort((x,y)=>ckMode==="put"?y.strike-x.strike:x.strike-y.strike);
+    tbl=`<div class="twrap"><table><tr><th>Strike</th><th>Prämie</th><th>Rendite p. a.</th>
+      <th>Andienung</th><th>Puffer</th><th></th></tr>`+
+      flt.slice(0,12).map(o=>{
+        const mid=(o.bid+o.ask)/2,iv=o.iv>0.01?o.iv:(ivA||0.4);
+        const dl=Math.abs(bsmDelta(s.price,o.strike,T,iv,ckMode));
+        const puf=ckMode==="put"?(s.price-o.strike)/s.price*100:(o.strike-s.price)/s.price*100;
+        const safe=lo!=null&&(ckMode==="put"?o.strike<lo:o.strike>hi);
+        return `<tr class="${safe?"safe":""}"><td class="num"><b>${F(o.strike,2)} $</b></td>
+          <td class="num">${F(mid,2)} $</td><td class="num">${PCT(mid/o.strike*(365/e.dte)*100)}</td>
+          <td class="num">≈ ${PCT(dl*100,0)}</td><td class="num">${PCT(puf)}</td>
+          <td>${safe?'<span class="okdot">✓</span>':""}</td></tr>`;}).join("")+
+      `</table></div>
+      <p class="hint">✓ / grün: Strike liegt außerhalb der erwarteten Schwankung.
+      „Andienung“ ist die modellhafte Wahrscheinlichkeit, die Aktien geliefert zu bekommen (Delta).</p>`;}
+  $("cockpit").innerHTML=`
+    <div class="ck-a">
+    <div class="panel status" style="border-left-color:${stCol}">
+      <span class="dot" style="background:${stCol}"></span>
+      <div><b>${stTit}</b><p>${stTxt}</p></div></div>
+    <div class="mets">
+      <div class="met"><small>Kurs</small><b class="num">${F(s.price,2)} $</b></div>
+      <div class="met"><small>RSI</small><b class="num">${Math.round(s.rsi)}</b></div>
+      <div class="met"><small>Trend</small><b>${s.uptrend?"aufwärts":"abwärts"}</b></div>
+      <div class="met"><small>Schwankung 30 T</small><b class="num">${s.rv30?PCT(s.rv30*100,0):"–"}</b></div>
+      <div class="met"><small>Qualität</small><b>${dots(stars)}</b></div>
+      <div class="met"><small>Earnings</small><b class="num">${s.earn?fmtDate(s.earn):"–"}</b></div>
+    </div>
+    <div class="panel"><div class="pivrow num">
+      <span>S2 Woche<b>${F(s.piv.WS2,2)}</b></span><span>S2 Tag<b>${F(s.piv.S2,2)}</b></span>
+      <span>Pivot<b>${F(s.piv.P,2)}</b></span>
+      <span>R2 Tag<b>${F(s.piv.R2,2)}</b></span><span>R2 Woche<b>${F(s.piv.WR2,2)}</b></span></div></div>
+    <p class="hint">News ${n.icon} ${n.status}: „${newsFor(sym)[0]}“</p>
+    </div>
+    <div class="ck-b">
+    <div class="sect" style="margin-top:0">Option-Chain</div>
+    <div class="seg" style="margin-bottom:10px">
+      <button data-mode="put" class="${ckMode==="put"?"on":""}">Put (Cash Secured)</button>
+      <button data-mode="call" class="${ckMode==="call"?"on":""}">Call (Covered)</button></div>
+    ${exps.length?`<div class="frow" style="border:0;padding:0 0 4px">
+      <div class="l1"><label for="ckExp">Verfallstag</label>
+      <select id="ckExp">${exps.map((x,ii)=>`<option value="${ii}"${ii===Math.min(ckExpIdx,exps.length-1)?" selected":""}>${fmtDate(x.date)} · ${x.dte} Tage</option>`).join("")}</select>
+      </div></div>`:`<div class="empty">Keine Verfallstage im Fenster 5–60 Tage.</div>`}
+    ${emRow}${exDiv}${tbl}
+    </div>`;}
+
+/* ---- Init ---- */
+FAST_LIST.concat(depot.map(d=>d.sym)).forEach(s=>{
+  const o=document.createElement("option");o.value=s;$("symList").appendChild(o);});
+syncOutputs();renderMarket();updateCtx();renderDepot();renderJournal();renderCockpit();
+</script>
+</body>
+</html>
