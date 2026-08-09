@@ -4,10 +4,32 @@ Scanner für **Cash-Secured Puts** und **Covered Calls** – zwei Teile, ein Rec
 
 | Datei | Was es ist | Daten |
 |---|---|---|
-| `app.py` | Vollwertige **Streamlit-App**: Profi-Scanner (Multi-Expiry, Delta-Ziel, Liquiditäts- & Vola-Filter), Markt-Regime-Automatik, editierbares Depot (`depot.json`), Trade-Journal (`trade_journal.csv`), Einzelwert-Cockpit | Live via Yahoo Finance **oder** eingebauter Demo-Modus |
+| `app.py` | Vollwertige **Streamlit-App**: Profi-Scanner (Multi-Expiry, Delta-Ziel, Liquiditäts- & Vola-Filter), **Risiko-Briefing je Setup**, Markt-Regime-Automatik, editierbares Depot (`depot.json`), Trade-Journal (`trade_journal.csv`), Einzelwert-Cockpit | Live via Yahoo Finance **oder** eingebauter Demo-Modus |
 | `index.html` | **Web-Demo** ohne Backend: gleiche Formeln (Black-Scholes, RSI, Pivots, Expected Move) als responsive Single-File-App für Handy & Desktop | Synthetisch (deterministisch) |
 
 > Alle Kennzahlen sind Modellwerte – keine Anlageberatung.
+
+## Risiko-Briefing
+
+Jede Treffer-Karte im Scanner hat einen Button **🔎 Risiko-Check**. Der prüft das
+konkrete Setup – diesen Strike, diesen Verfall – auf Dinge, die die Kennzahlen
+nicht zeigen, und fasst sie zu einer Ampel zusammen:
+
+| Check | Frage |
+|---|---|
+| Termine: Earnings | Fallen Quartalszahlen in die Laufzeit? Wie weit vor Verfall? |
+| Event-Prämie in der Vola | Liegt die ATM-Vola deines Verfalls über den Nachbar-Verfällen? Dann preist der Markt dort ein Ereignis ein. |
+| Puffer im Praxistest | Wie oft wäre dieser Puffer in überlappenden Zeitfenstern der letzten 2 Jahre tatsächlich gerissen – verglichen mit dem, was Black-Scholes veranschlagt? |
+| Gap-Risiko | Größter Tagesverlust der letzten 12 Monate gegen den Puffer. |
+| Termine: Ex-Dividende | Mechanischer Kursabschlag innerhalb der Laufzeit. |
+| Kursziel vs. Strike | Liegt das Analysten-Kursziel unter dem Strike? |
+| Short Interest | Anteil leerverkaufter Aktien am Free Float. |
+| News-Stimmung | Signalwort-Auszählung der Schlagzeilen, plus die Schlagzeilen zum Selbstlesen. |
+
+Zwei ehrliche Einschränkungen, die auch in der App stehen: Die Stimmungsbewertung
+**zählt Signalwörter** und versteht keinen Inhalt – weder Ironie noch Verneinung
+noch Kontext. Und die Puffer-Statistik nutzt überlappende Zeitfenster, die
+Einzelwerte sind also nicht unabhängig voneinander.
 
 ## Lokal starten
 

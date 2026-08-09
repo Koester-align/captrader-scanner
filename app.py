@@ -561,6 +561,296 @@ def get_snapshot(symbol, demo=False, cached=True, include_pivots=True):
 
 
 # =====================================================================
+# --- RISIKO-BRIEFING -------------------------------------------------
+#  Tiefenprüfung EINES ausgewählten Setups. Jeder Check bewertet gegen
+#  genau diesen Strike und diesen Verfall - nicht allgemein die Aktie.
+#  Jeder Befund liefert eine Ampel und einen Klartext-Satz.
+# =====================================================================
+
+OK, WARN, RISK, INFO = "ok", "warn", "risk", "info"
+FLAG_ICON = {OK: "🟢", WARN: "🟡", RISK: "🔴", INFO: "⚪"}
+FLAG_COLOR = {OK: "#10b981", WARN: "#eab308", RISK: "#ef4444", INFO: "#6b7280"}
+
+
+def _f(titel, ampel, kern, text, **extra):
+    return {"titel": titel, "ampel": ampel, "kern": kern, "text": text, **extra}
+
+
+def _md_b(s):
+    """**fett** -> <b>fett</b>, damit die Befunde auch im HTML-Block wirken."""
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", str(s))
+
+
+def check_gap_risk(close, puffer_pct):
+    """Größter Tagesverlust der letzten 12 Monate gegen den Puffer.
+    Ein Gap überspringt jeden Puffer - dagegen hilft kein Delta."""
+    r = pd.Series(close).pct_change().dropna().tail(252)
+    if len(r) < 30:
+        return None
+    worst = float(r.min() * 100)
+    tief = abs(worst)
+    if tief < puffer_pct * 0.7:
+        ampel = OK
+        text = (f"Der schwärzeste Tag der letzten 12 Monate kostete {worst:.1f} %. "
+                f"Dein Puffer von {puffer_pct:.1f} % hätte auch das aufgefangen.")
+    elif tief < puffer_pct:
+        ampel = WARN
+        text = (f"Größter Tagesverlust der letzten 12 Monate: {worst:.1f} % – dein Puffer "
+                f"liegt bei {puffer_pct:.1f} %. Das passt, aber ohne Reserve.")
+    else:
+        ampel = RISK
+        text = (f"Größter Tagesverlust der letzten 12 Monate: {worst:.1f} %, dein Puffer "
+                f"nur {puffer_pct:.1f} %. Ein vergleichbarer Tag reißt den Strike auf einen "
+                f"Schlag – über Nacht, ohne Chance auf Reaktion.")
+    return _f("Gap-Risiko", ampel, f"{worst:.1f} % schlechtester Tag", text, worst=worst)
+
+
+def check_buffer_history(close, dte, puffer_pct, delta):
+    """Realitätsabgleich zum Black-Scholes-Delta: Wie oft wäre dieser Puffer
+    in den letzten 2 Jahren tatsächlich gerissen worden?"""
+    n = max(1, int(round(dte * 252 / 365)))
+    s = pd.Series(close).dropna()
+    if len(s) < n + 60:
+        return None
+    fwd = (s.shift(-n) / s - 1).dropna()
+    if fwd.empty:
+        return None
+    quote = float((fwd < -puffer_pct / 100).mean() * 100)
+    treffer = int((fwd < -puffer_pct / 100).sum())
+    worst = float(fwd.min() * 100)
+    modell = float(delta * 100)
+    if quote <= max(1.0, modell):
+        ampel = OK
+        fazit = "Das Modell rechnet also eher konservativ – die Historie stützt den Puffer."
+    elif quote <= modell * 1.6 + 2:
+        ampel = WARN
+        fazit = "Die Historie war etwas rauer als das Modell. Vertretbar, aber kein Selbstläufer."
+    else:
+        ampel = RISK
+        fazit = ("Die Historie war deutlich rauer als das Modell. Black-Scholes unterschätzt "
+                 "diesen Wert – das Delta wiegt dich hier in falscher Sicherheit.")
+    text = (f"In {len(fwd)} überlappenden {dte}-Tage-Fenstern der letzten 2 Jahre lag der Kurs "
+            f"{treffer}× mehr als {puffer_pct:.1f} % tiefer, das sind **{quote:.1f} %**. "
+            f"Black-Scholes veranschlagt {modell:.1f} % Andienungsrisiko. "
+            f"Schlechtestes Fenster: {worst:.1f} %. {fazit}")
+    return _f("Puffer im Praxistest", ampel, f"{quote:.1f} % statt {modell:.1f} % (Modell)", text)
+
+
+def check_earnings(earn_date, exp_date, today, gap_finding, puffer_pct):
+    """Zahlen vor Verfall sind der häufigste Grund für Übernacht-Lücken."""
+    if not earn_date:
+        return _f("Termine: Earnings", OK, "keine Zahlen im Zeitfenster",
+                  "Vor deinem Verfallstag stehen keine Quartalszahlen an. Der häufigste "
+                  "Auslöser für Kurslücken fällt damit weg.")
+    ed = earn_date.date() if hasattr(earn_date, "date") else earn_date
+    if not (today <= ed <= exp_date):
+        wann = "bereits gelaufen" if ed < today else f"erst am {ed.strftime('%d.%m.%Y')}"
+        return _f("Termine: Earnings", OK, f"außerhalb ({wann})",
+                  f"Die nächsten Zahlen sind {wann} und liegen damit außerhalb der Laufzeit "
+                  f"bis {exp_date.strftime('%d.%m.%Y')}.")
+    tage_vor = (exp_date - ed).days
+    schlimm = gap_finding and abs(gap_finding.get("worst", 0)) >= puffer_pct
+    ampel = RISK if schlimm else WARN
+    zusatz = ("Und die Aktie hat in den letzten 12 Monaten bereits einen Tagesverlust "
+              "größer als dein Puffer gezeigt – genau so sieht ein Earnings-Unfall aus."
+              if schlimm else
+              "Die erhöhte Prämie vor Zahlen ist keine Gratis-Rendite, sondern exakt die "
+              "Bezahlung für dieses Gap-Risiko.")
+    return _f("Termine: Earnings", ampel,
+              f"Zahlen am {ed.strftime('%d.%m.%Y')}",
+              f"Die Quartalszahlen fallen **{tage_vor} Tage vor deinen Verfall** und damit "
+              f"mitten in die Laufzeit. {zusatz}")
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def iv_term_curve(symbol, price, demo=False):
+    """ATM-Vola über mehrere Verfallstage. Springt sie in einem einzelnen
+    Verfall nach oben, preist der Markt dort ein Ereignis ein."""
+    out = []
+    today = date.today()
+    try:
+        expiries = fetch_expiries(symbol, demo)
+    except Exception:
+        return out
+    for exp in list(expiries)[:8]:
+        try:
+            d = datetime.strptime(exp, "%Y-%m-%d").date()
+        except Exception:
+            continue
+        dte = (d - today).days
+        if not (1 <= dte <= 120):
+            continue
+        try:
+            puts, _calls = fetch_chain(symbol, exp, demo)
+            iv = atm_iv_from_chain(puts, price)
+        except Exception:
+            continue
+        if iv:
+            out.append({"expiry": exp, "dte": dte, "iv": float(iv)})
+    return out
+
+
+def check_iv_event(curve, target_expiry):
+    """Event-Prämie: Zielverfall gegen den Median der übrigen Verfallstage."""
+    if len(curve) < 3:
+        return None
+    tgt = next((c for c in curve if c["expiry"] == target_expiry), None)
+    if not tgt:
+        return None
+    andere = [c["iv"] for c in curve if c["expiry"] != target_expiry]
+    ref = float(np.median(andere))
+    if ref <= 0:
+        return None
+    ratio = tgt["iv"] / ref
+    aufschlag = (ratio - 1) * 100
+    if ratio >= 1.25:
+        ampel, fazit = RISK, ("Der Markt preist ziemlich eindeutig ein Ereignis in genau dein "
+                              "Zeitfenster. Such nach dem Grund, bevor du verkaufst – Zahlen, "
+                              "Zulassung, Urteil oder Übernahme.")
+    elif ratio >= 1.12:
+        ampel, fazit = WARN, ("Ein erkennbarer Aufschlag gegenüber den Nachbar-Verfallstagen. "
+                              "Da ist etwas terminiert, das die anderen Laufzeiten nicht haben.")
+    elif ratio <= 0.92:
+        ampel, fazit = OK, ("Dein Verfall ist sogar ruhiger bepreist als das Umfeld – ein "
+                            "Hinweis darauf, dass in dieser Laufzeit nichts Bekanntes ansteht.")
+    else:
+        ampel, fazit = OK, ("Unauffällig. Die Vola deines Verfalls liegt im Rahmen der übrigen "
+                            "Laufzeiten, es ist also kein Sondertermin eingepreist.")
+    return _f("Event-Prämie in der Vola", ampel, f"{aufschlag:+.0f} % vs. Nachbar-Verfälle",
+              f"Die ATM-Vola deines Verfalls liegt bei {tgt['iv'] * 100:.1f} %, der Median der "
+              f"übrigen Verfallstage bei {ref * 100:.1f} % – ein Aufschlag von "
+              f"**{aufschlag:+.0f} %**. {fazit}")
+
+
+def check_ex_div(info, exp_date, today):
+    """Ex-Dividende: mechanischer Kursabschlag innerhalb der Laufzeit."""
+    raw = info.get("exDividendDate")
+    if not raw:
+        return None
+    try:
+        ed = (datetime.fromtimestamp(int(raw)).date() if isinstance(raw, (int, float))
+              else pd.Timestamp(raw).date())
+    except Exception:
+        return None
+    if not (today <= ed <= exp_date):
+        return None
+    return _f("Termine: Ex-Dividende", INFO, f"Ex-Tag am {ed.strftime('%d.%m.%Y')}",
+              f"Am {ed.strftime('%d.%m.%Y')} notiert die Aktie ex Dividende und fällt an dem Tag "
+              f"planmäßig um die Ausschüttung. Das ist kein Unfall, sondern Mechanik – aber es "
+              f"frisst einen Teil deines Puffers und passiert innerhalb deiner Laufzeit.")
+
+
+def check_valuation(info, strike, price):
+    """Analysten-Kursziel gegen den Strike, nicht gegen den Kurs."""
+    target = info.get("targetMedianPrice") or 0
+    if not target or not price:
+        return None
+    if target < strike:
+        return _f("Kursziel vs. Strike", RISK, f"Ziel {target:.0f} $ unter Strike {strike:.0f} $",
+                  f"Das mittlere Analysten-Kursziel liegt bei {target:.2f} $ und damit **unter "
+                  f"deinem Strike von {strike:.2f} $**. Du verkaufst eine Andienung auf einem "
+                  f"Niveau, das der Markt schon nicht mehr für fair hält.")
+    if target < price:
+        return _f("Kursziel vs. Strike", WARN, f"Ziel {target:.0f} $ unter Kurs {price:.0f} $",
+                  f"Das Kursziel ({target:.2f} $) liegt unter dem aktuellen Kurs ({price:.2f} $), "
+                  f"aber noch über deinem Strike ({strike:.2f} $). Die Analysten sehen "
+                  f"Rückschlagpotenzial – dein Puffer deckt es bislang ab.")
+    return _f("Kursziel vs. Strike", OK, f"Ziel {target:.0f} $ über Kurs",
+              f"Das mittlere Kursziel liegt bei {target:.2f} $ und damit über Kurs "
+              f"({price:.2f} $) und Strike ({strike:.2f} $).")
+
+
+def check_short_interest(info):
+    sp = info.get("shortPercentOfFloat")
+    if not sp:
+        return None
+    pct = float(sp) * 100
+    if pct >= 15:
+        ampel, fazit = RISK, ("Das ist Squeeze- und Absturzterritorium: Solche Werte bewegen sich "
+                              "in beide Richtungen brutal und ohne Vorwarnung.")
+    elif pct >= 8:
+        ampel, fazit = WARN, "Erhöht. Rechne mit heftigeren Ausschlägen als bei einem Standardwert."
+    else:
+        return None
+    return _f("Short Interest", ampel, f"{pct:.1f} % des Free Float",
+              f"**{pct:.1f} %** des frei handelbaren Bestands sind leerverkauft. {fazit}")
+
+
+def check_news(texts):
+    status, zeile, score = keyword_sentiment(texts)
+    if not texts:
+        return _f("News-Stimmung", INFO, "keine Meldungen abrufbar",
+                  "Yahoo liefert für diesen Wert gerade keine Schlagzeilen. Kein Entwarnungs-, "
+                  "sondern schlicht ein Datenproblem – schau vor dem Trade selbst nach.")
+    if status == "Bearish":
+        ampel = WARN
+        fazit = ("Die Schlagzeilen kippen ins Negative. Lies sie unten selbst – die Zählung "
+                 "erkennt Wörter, nicht Bedeutung.")
+    elif status == "Bullish":
+        ampel = OK
+        fazit = "Die Schlagzeilen tendieren positiv."
+    else:
+        ampel = INFO
+        fazit = "Die Schlagzeilen geben kein klares Bild."
+    return _f("News-Stimmung", ampel, f"{status} ({len(texts)} Meldungen)",
+              f"{zeile.split(': ', 1)[0]}. {fazit}")
+
+
+def build_briefing(res, demo=False):
+    """Sammelt alle Befunde zu einem ausgewählten Setup."""
+    symbol = res["symbol"]
+    exp_date = datetime.strptime(res["expiry"], "%Y-%m-%d").date()
+    today = date.today()
+
+    try:
+        hist = fetch_history(symbol, "2y", "1d", demo)
+        close = hist["Close"] if hist is not None and not hist.empty else pd.Series(dtype=float)
+    except Exception:
+        close = pd.Series(dtype=float)
+    info = fetch_info(symbol, demo)
+    news = fetch_news(symbol, demo)
+    try:
+        earn = fetch_earnings(symbol, demo)
+    except Exception:
+        earn = None
+    curve = iv_term_curve(symbol, res["price"], demo)
+
+    gap = check_gap_risk(close, res["puffer"])
+    befunde = [f for f in [
+        check_earnings(earn, exp_date, today, gap, res["puffer"]),
+        check_iv_event(curve, res["expiry"]),
+        check_buffer_history(close, res["tage"], res["puffer"], res["delta"]),
+        gap,
+        check_ex_div(info, exp_date, today),
+        check_valuation(info, res["strike"], res["price"]),
+        check_short_interest(info),
+        check_news(news),
+    ] if f]
+
+    n_risk = sum(1 for f in befunde if f["ampel"] == RISK)
+    n_warn = sum(1 for f in befunde if f["ampel"] == WARN)
+    if n_risk >= 2:
+        urteil = ("🔴", "Finger weg", "#ef4444",
+                  "Mehrere unabhängige Checks schlagen Alarm. Die Prämie ist hier kein "
+                  "Geschenk, sondern eine Risikoprämie – und zwar eine verdiente.")
+    elif n_risk == 1:
+        urteil = ("🟠", "Nur mit Bedacht", "#f59e0b",
+                  "Ein Check schlägt deutlich aus. Lies ihn unten genau und entscheide, ob du "
+                  "diesen einen Punkt bewusst in Kauf nimmst.")
+    elif n_warn >= 2:
+        urteil = ("🟡", "Vertretbar, aber beobachten", "#eab308",
+                  "Kein K.-o.-Kriterium, aber mehrere gelbe Punkte. Kleinere Position oder "
+                  "engere Kontrolle wären angemessen.")
+    else:
+        urteil = ("🟢", "Keine Auffälligkeiten", "#10b981",
+                  "Die Checks finden nichts, was gegen dieses Setup spricht. Das ist keine "
+                  "Garantie – nur die Abwesenheit bekannter Warnzeichen.")
+
+    return {"res": res, "befunde": befunde, "urteil": urteil, "news": news,
+            "curve": curve, "n_risk": n_risk, "n_warn": n_warn}
+
+
+# =====================================================================
 # --- WATCHLISTEN -----------------------------------------------------
 # =====================================================================
 
@@ -1070,6 +1360,8 @@ if "profi_scan_results" not in st.session_state:
     st.session_state.profi_scan_results = []
 if "scan_errors" not in st.session_state:
     st.session_state.scan_errors = []
+if "dd_pick" not in st.session_state:
+    st.session_state.dd_pick = None
 
 
 # Filterkette in Durchlauf-Reihenfolge. Je Ticker wird der *späteste*
@@ -1427,6 +1719,10 @@ if results:
 </div>
 </div>"""
             st.markdown(html_code, unsafe_allow_html=True)
+            if st.button("🔎 Risiko-Check", key=f"dd_{idx}_{res['symbol']}",
+                         use_container_width=True):
+                st.session_state.dd_pick = res
+                st.rerun()
             if st.button("📒 ins Journal", key=f"jrnl_{idx}_{res['symbol']}", use_container_width=True):
                 ok = journal_add({
                     "Datum": date.today().isoformat(), "Symbol": res["symbol"],
@@ -1450,6 +1746,73 @@ if results:
         st.dataframe(tbl.round(2), use_container_width=True, hide_index=True)
         st.download_button("⬇️ CSV herunterladen", tbl.to_csv(index=False).encode(),
                            "scan_ergebnisse.csv", "text/csv")
+
+
+# --- RISIKO-BRIEFING zum ausgewählten Setup --------------------------
+if st.session_state.dd_pick:
+    p = st.session_state.dd_pick
+    st.markdown("---")
+    h_l, h_r = st.columns([5, 1])
+    with h_l:
+        st.subheader(f"🔎 Risiko-Briefing · {p['symbol']} {p['strike']:.1f} Put, "
+                     f"Verfall {datetime.strptime(p['expiry'], '%Y-%m-%d').strftime('%d.%m.%Y')}")
+    with h_r:
+        if st.button("✕ schließen", use_container_width=True, key="dd_close"):
+            st.session_state.dd_pick = None
+            st.rerun()
+
+    with st.spinner(f"Prüfe Termine, Vola-Struktur, Historie und News für {p['symbol']} …"):
+        brief = build_briefing(p, DEMO)
+
+    icon, kurz, farbe, satz = brief["urteil"]
+    st.markdown(
+        f"""<div style="background:linear-gradient(90deg,{farbe} 0%,#2c3e50 100%); color:white;
+padding:16px 20px; border-radius:12px; margin-bottom:16px;">
+<div style="font-size:1.35em; font-weight:800;">{icon} {kurz}</div>
+<div style="opacity:0.92; margin-top:4px;">{satz}</div>
+<div style="opacity:0.75; font-size:0.85em; margin-top:6px;">
+{brief['n_risk']}× rot · {brief['n_warn']}× gelb · {len(brief['befunde'])} Checks gelaufen</div>
+</div>""", unsafe_allow_html=True)
+
+    m = st.columns(5)
+    m[0].metric("Prämie", f"{p['prem']:.2f} $", f"{p['y_pa']:.1f} % p.a.")
+    m[1].metric("Puffer", f"{p['puffer']:.1f} %", f"Breakeven {p['be']:.2f} $")
+    m[2].metric("Delta / POP", f"{p['delta']:.2f}", f"{p['pop']:.0f} % POP")
+    m[3].metric("EM-Sicherheit", f"{p['em_safety']:.2f}x", f"±{p['em_pct']:.1f} % erwartet")
+    m[4].metric("Laufzeit", f"{p['tage']} Tage", f"OI {p['oi']} · Spread {p['spread_pct']:.0f} %")
+
+    st.markdown("#### Befunde")
+    for f in brief["befunde"]:
+        c = FLAG_COLOR[f["ampel"]]
+        st.markdown(
+            f"""<div style="border-left:4px solid {c}; background:{c}12; padding:10px 14px;
+border-radius:0 8px 8px 0; margin-bottom:8px;">
+<div style="font-weight:800; color:#111827;">{FLAG_ICON[f['ampel']]} {f['titel']}
+<span style="font-weight:600; color:#6b7280; font-size:0.85em;"> — {f['kern']}</span></div>
+<div style="color:#374151; font-size:0.9em; margin-top:4px; line-height:1.45;">
+{_md_b(f['text'])}</div>
+</div>""", unsafe_allow_html=True)
+
+    b_l, b_r = st.columns(2)
+    with b_l:
+        if len(brief["curve"]) >= 3:
+            with st.expander("📈 Vola-Terminstruktur (ATM-IV je Verfall)", expanded=False):
+                dfc = pd.DataFrame([{"DTE": c["dte"], "ATM-IV %": c["iv"] * 100}
+                                    for c in brief["curve"]]).set_index("DTE")
+                st.line_chart(dfc)
+                st.caption(f"Dein Verfall liegt bei {p['tage']} Tagen. Ein Ausschlag genau dort "
+                           "heißt: Der Markt erwartet in diesem Fenster ein Ereignis.")
+    with b_r:
+        if brief["news"]:
+            with st.expander(f"📰 Schlagzeilen ({len(brief['news'])}) – selbst lesen", expanded=False):
+                for t in brief["news"][:8]:
+                    st.markdown(f"- {str(t)[:220]}")
+
+    st.caption("⚠️ Die Stimmungsbewertung **zählt Signalwörter** in Schlagzeilen – sie versteht "
+               "keinen Inhalt und erkennt weder Ironie noch Verneinung noch Kontext. Die "
+               "Puffer-Statistik nutzt überlappende Zeitfenster, die Einzelwerte sind also nicht "
+               "unabhängig voneinander. Alles Modellwerte, keine Anlageberatung.")
+
 
 if st.session_state.scan_errors:
     errs = st.session_state.scan_errors
